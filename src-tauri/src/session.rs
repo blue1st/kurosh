@@ -1,5 +1,6 @@
 use crate::config::{ensure_initialized, sessions_dir};
 use crate::hosts::validate_alias;
+use crate::local_refs::{normalize_reference_dirs, ReferenceDir};
 use chrono::Local;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -168,6 +169,39 @@ pub fn is_session_archived(target_id: &str, session_id: &str) -> Result<bool, St
         }
     }
     Ok(archived)
+}
+
+pub fn get_session_reference_dirs(
+    target_id: &str,
+    session_id: &str,
+) -> Result<Vec<ReferenceDir>, String> {
+    let entries = read_session_entries(target_id, session_id)?;
+    let mut latest: Vec<ReferenceDir> = Vec::new();
+    for e in entries {
+        if e.kind == "session_refs_updated" {
+            if let Some(val) = e.payload.get("reference_dirs") {
+                if let Ok(parsed) = serde_json::from_value::<Vec<ReferenceDir>>(val.clone()) {
+                    latest = normalize_reference_dirs(parsed);
+                }
+            }
+        }
+    }
+    Ok(latest)
+}
+
+pub fn set_session_reference_dirs(
+    target_id: &str,
+    session_id: &str,
+    reference_dirs: Vec<ReferenceDir>,
+) -> Result<Vec<ReferenceDir>, String> {
+    let normalized = normalize_reference_dirs(reference_dirs);
+    append_log(
+        target_id,
+        session_id,
+        "session_refs_updated",
+        json!({ "reference_dirs": normalized }),
+    )?;
+    Ok(normalized)
 }
 
 pub fn delete_session(target_id: &str, session_id: &str) -> Result<(), String> {

@@ -185,6 +185,33 @@ fn build_report_transcript(
                     .unwrap_or("");
                 blocks.push(format!("[{}] WEB REFERENCE: {title} ({url})", e.timestamp));
             }
+            "local_ref_read" => {
+                let src = e
+                    .payload
+                    .get("source_id")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("");
+                let action = e
+                    .payload
+                    .get("action")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("");
+                let summary = e
+                    .payload
+                    .get("summary")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("");
+                let branch = e
+                    .payload
+                    .get("git_branch")
+                    .and_then(|v| v.as_str())
+                    .map(|b| format!(" [branch: {b}]"))
+                    .unwrap_or_default();
+                blocks.push(format!(
+                    "[{}] LOCAL REFERENCE ({src} · {action}{branch}): {summary}",
+                    e.timestamp
+                ));
+            }
             _ => {}
         }
     }

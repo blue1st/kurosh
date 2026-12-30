@@ -2,6 +2,7 @@ use crate::config::{
     ensure_initialized, hosts_dir, is_shared_workspace, local_targets_dir, targets_dir,
 };
 use crate::hosts::validate_alias;
+use crate::local_refs::ReferenceDir;
 use crate::overrides::{load_all_overrides, LocalTargetOverride};
 use crate::ssh_config;
 use serde::{Deserialize, Serialize};
@@ -31,6 +32,7 @@ fn default_local_target(t_dir: &Path, is_local_only: bool) -> TargetRecord {
         shared_access,
         local_override: None,
         has_local_override: false,
+        reference_dirs: Vec::new(),
         group: None,
         relative_path: Some(format!("{DEFAULT_LOCAL_TARGET_ID}.md")),
         is_local_only,
@@ -157,6 +159,9 @@ pub struct TargetRecord {
     pub local_override: Option<LocalTargetOverride>,
     #[serde(default)]
     pub has_local_override: bool,
+    /// Target-level local read-only reference directories (stored per-machine in local-overrides.yaml).
+    #[serde(default)]
+    pub reference_dirs: Vec<ReferenceDir>,
     /// Optional relative subdirectory under `targets/` (e.g. `prod` or `billing/prod`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub group: Option<String>,
@@ -430,6 +435,7 @@ fn parse_target_file(
                 shared_access,
                 local_override: None,
                 has_local_override: false,
+                reference_dirs: Vec::new(),
                 group,
                 relative_path,
                 is_local_only,
@@ -464,6 +470,7 @@ fn parse_target_file(
         shared_access,
         local_override: None,
         has_local_override: false,
+        reference_dirs: Vec::new(),
         group,
         relative_path,
         is_local_only,
@@ -508,7 +515,11 @@ fn apply_override_and_ssh_info(
     }
 
     rec.access = effective;
-    rec.has_local_override = ov.is_some();
+    rec.has_local_override = ov.as_ref().is_some_and(|o| o.has_access_override());
+    rec.reference_dirs = ov
+        .as_ref()
+        .map(|o| o.reference_dirs.clone())
+        .unwrap_or_default();
     rec.local_override = ov;
 }
 
@@ -640,6 +651,7 @@ pub fn list_targets() -> Result<Vec<TargetRecord>, String> {
             shared_access,
             local_override: None,
             has_local_override: false,
+            reference_dirs: Vec::new(),
             group: None,
             relative_path: Some(format!("{alias}.md")),
             is_local_only: false,
@@ -707,6 +719,7 @@ pub fn get_target(id: &str) -> Result<TargetRecord, String> {
         shared_access,
         local_override: None,
         has_local_override: false,
+        reference_dirs: Vec::new(),
         group: None,
         relative_path: Some(format!("{id}.md")),
         is_local_only: false,
@@ -877,7 +890,7 @@ pub fn delete_target(id: &str) -> Result<(), String> {
         }
     }
     if id != DEFAULT_LOCAL_TARGET_ID {
-        let _ = crate::overrides::delete_target_override(id);
+        let _ = crate::overrides::remove_all_target_overrides(id);
     }
     Ok(())
 }
@@ -959,6 +972,7 @@ mod tests {
             },
             local_override: None,
             has_local_override: false,
+            reference_dirs: Vec::new(),
             group: Some("prod".to_string()),
             relative_path: Some("prod/billing-ecs.md".to_string()),
             is_local_only: false,

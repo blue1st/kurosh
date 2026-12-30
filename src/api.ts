@@ -12,10 +12,14 @@ import type {
   KuroshConfig,
   LlmProvider,
   LlmTestResult,
+  LocalRefReadResult,
   LocalTargetOverride,
   MacosPrivacyPane,
+  PlannedLocalRefRead,
   PlaybookRecord,
+  ReferenceDir,
   ReportStyle,
+  ResolvedReferenceDir,
   RiskLevel,
   RunbookProposal,
   SafetyAssessment,
@@ -76,6 +80,30 @@ export const api = {
     invoke<TargetRecord>("save_target_override", { targetId, overrideInput }),
   deleteTargetOverride: (targetId: string) =>
     invoke<TargetRecord>("delete_target_override", { targetId }),
+  pickReferenceDirectory: (prompt?: string) =>
+    invoke<string | null>("pick_reference_directory", {
+      prompt: prompt ?? null,
+    }),
+  saveTargetReferenceDirs: (targetId: string, referenceDirs: ReferenceDir[]) =>
+    invoke<TargetRecord>("save_target_reference_dirs", {
+      targetId,
+      referenceDirs,
+    }),
+  getSessionReferenceDirs: (targetId: string, sessionId: string) =>
+    invoke<ResolvedReferenceDir[]>("get_session_reference_dirs", {
+      targetId,
+      sessionId,
+    }),
+  setSessionReferenceDirs: (
+    targetId: string,
+    sessionId: string,
+    referenceDirs: ReferenceDir[]
+  ) =>
+    invoke<ResolvedReferenceDir[]>("set_session_reference_dirs", {
+      targetId,
+      sessionId,
+      referenceDirs,
+    }),
   deleteTarget: (targetId: string) => invoke<void>("delete_target", { targetId }),
 
   listPlaybooks: () => invoke<PlaybookRecord[]>("list_playbooks"),
@@ -168,6 +196,16 @@ export const api = {
       url: params.url,
       purpose: params.purpose ?? null,
       initiatedByLlm: params.initiatedByLlm,
+    }),
+  readLocalReference: (params: {
+    targetId: string;
+    sessionId: string;
+    request: PlannedLocalRefRead;
+  }) =>
+    invoke<LocalRefReadResult>("read_local_reference", {
+      targetId: params.targetId,
+      sessionId: params.sessionId,
+      request: params.request,
     }),
   proposeRunbookUpdate: (targetId: string, sessionId: string) =>
     invoke<RunbookProposal>("propose_runbook_update", { targetId, sessionId }),

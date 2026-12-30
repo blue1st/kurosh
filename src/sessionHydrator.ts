@@ -81,6 +81,8 @@ export function hydrateSessionFromEntries(
       const rollbackHint = asNullableString(p.rollback_hint);
       const raw = asString(p.raw_response);
       const commands = Array.isArray(p.commands) ? p.commands : [];
+      const webFetches = Array.isArray(p.web_fetches) ? p.web_fetches : [];
+      const localRefs = Array.isArray(p.local_refs) ? p.local_refs : [];
       if (Array.isArray(p.plan_steps) && p.plan_steps.length > 0) {
         const parsedSteps: PlanStep[] = [];
         for (const item of p.plan_steps) {
@@ -115,7 +117,11 @@ export function hydrateSessionFromEntries(
           summary,
           riskLevel,
           rollbackHint,
-          isFinal: status === "done" || commands.length === 0,
+          isFinal:
+            status === "done" ||
+            (commands.length === 0 &&
+              webFetches.length === 0 &&
+              localRefs.length === 0),
           timestamp: time,
         });
       }
@@ -276,6 +282,60 @@ export function hydrateSessionFromEntries(
       return;
     }
 
+    if (entry.kind === "local_ref_read") {
+      const sourceId = asString(p.source_id);
+      const sourceLabel = asNullableString(p.source_label);
+      const sourceScope = asString(p.source_scope, "target");
+      const action = asString(p.action, "read");
+      const path = asNullableString(p.path);
+      const query = asNullableString(p.query);
+      const purpose = asString(p.purpose);
+      const summary = asString(p.summary);
+      const content = asString(p.content);
+      const durationMs = typeof p.duration_ms === "number" ? p.duration_ms : 0;
+      const maskedSecrets =
+        typeof p.masked_secrets === "number" ? p.masked_secrets : 0;
+      const gitBranch = asNullableString(p.git_branch);
+      const gitDirty = Boolean(p.git_dirty);
+
+      timeline.push({
+        id,
+        kind: "local_ref",
+        request: {
+          source_id: sourceId,
+          action,
+          path,
+          query,
+          purpose,
+        },
+        state: "completed",
+        result: {
+          source_id: sourceId,
+          source_label: sourceLabel,
+          source_scope: sourceScope,
+          action,
+          path,
+          query,
+          summary,
+          content,
+          truncated: Boolean(p.truncated),
+          masked_secrets: maskedSecrets,
+          duration_ms: durationMs,
+          git_branch: gitBranch,
+          git_dirty: gitDirty,
+        },
+        timestamp: time,
+      });
+
+      const branchAttr = gitBranch
+        ? ` git_branch="${gitBranch}"${gitDirty ? ' git_dirty="true"' : ""}`
+        : "";
+      pendingFeedback.push(
+        `<local_reference_content source="${sourceId}" scope="${sourceScope}" action="${action}" summary="${summary}"${branchAttr}>\n${content}\n</local_reference_content>`
+      );
+      return;
+    }
+
     if (entry.kind === "command_skipped") {
       const cmd = asString(p.command);
       const planned: PlannedCommand = {
@@ -324,5 +384,6 @@ export function hydrateSessionFromEntries(
     statusLabel: null,
     pendingApprovalId: null,
     runningHuman: false,
+    hasUnread: false,
   };
 }

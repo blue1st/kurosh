@@ -25,6 +25,7 @@ import {
 } from "lucide-react";
 import { api } from "./api";
 import { AuditLogViewer } from "./components/AuditLogViewer";
+import { ConfirmDialog } from "./components/ConfirmDialog";
 import { OnboardingModal } from "./components/OnboardingModal";
 import { PlaybooksModal } from "./components/PlaybooksModal";
 import { SessionWorkspace } from "./components/SessionWorkspace";
@@ -70,6 +71,14 @@ export function App() {
     open: boolean;
     editing: TargetRecord | null;
   }>({ open: false, editing: null });
+  const [archiveConfirm, setArchiveConfirm] = useState<{
+    targetId: string;
+    targetName: string;
+    sessionId: string;
+    sessionTitle: string;
+    isBusy: boolean;
+  } | null>(null);
+  const [archiving, setArchiving] = useState(false);
 
   const runnerVersion = useSyncExternalStore(
     sessionRunner.subscribe,
@@ -113,14 +122,38 @@ export function App() {
     return () => sessionRunner.setSessionsMutatedCallback(null);
   }, [refreshSessions]);
 
-  const sessionStatuses = useMemo(() => {
+  const { sessionStatuses, unreadSessions } = useMemo(() => {
     void runnerVersion;
-    const map: Record<string, SessionRunStatus> = {};
+    const statuses: Record<string, SessionRunStatus> = {};
+    const unread: Record<string, boolean> = {};
     for (const [k, st] of sessionRunner.getAllStates()) {
-      map[k] = st.runStatus;
+      statuses[k] = st.runStatus;
+      if (st.hasUnread) {
+        unread[k] = true;
+      }
     }
-    return map;
+    return { sessionStatuses: statuses, unreadSessions: unread };
   }, [runnerVersion]);
+
+  const currentViewedSessionKey =
+    activeTab === "session" && selectedTargetId && selectedSessionId
+      ? sessionKeyOf(selectedTargetId, selectedSessionId)
+      : null;
+
+  useEffect(() => {
+    const syncActiveView = () => {
+      sessionRunner.setActiveView(
+        document.hidden ? null : currentViewedSessionKey
+      );
+    };
+    syncActiveView();
+    document.addEventListener("visibilitychange", syncActiveView);
+    window.addEventListener("focus", syncActiveView);
+    return () => {
+      document.removeEventListener("visibilitychange", syncActiveView);
+      window.removeEventListener("focus", syncActiveView);
+    };
+  }, [currentViewedSessionKey]);
 
   const ensureRuntimeLoaded = useCallback(
     async (targetId: string, sessionId: string) => {
@@ -288,13 +321,36 @@ export function App() {
     }
   };
 
-  const handleArchiveSession = async (targetId: string, sessionId: string) => {
+  const handleRequestArchiveSession = (targetId: string, sessionId: string) => {
+    const t = targets.find((x) => x.id === targetId);
+    const s = (sessionsByTarget[targetId] ?? []).find(
+      (x) => x.session_id === sessionId
+    );
+    const st = sessionStatuses[sessionKeyOf(targetId, sessionId)] ?? "idle";
+    setArchiveConfirm({
+      targetId,
+      targetName: t?.display_name ?? targetId,
+      sessionId,
+      sessionTitle: s?.title ?? sessionId,
+      isBusy: st === "running" || st === "waiting_approval",
+    });
+  };
+
+  const handleConfirmArchiveSession = async () => {
+    if (!archiveConfirm || archiving) return;
+    setArchiving(true);
     try {
-      sessionRunner.stopSession(sessionKeyOf(targetId, sessionId));
+      const { targetId, sessionId } = archiveConfirm;
+      const sKey = sessionKeyOf(targetId, sessionId);
+      sessionRunner.stopSession(sKey);
+      sessionRunner.markRead(sKey);
       await api.archiveSession(targetId, sessionId);
       await refreshSessions();
+      setArchiveConfirm(null);
     } catch (e) {
       setBootError(String(e));
+    } finally {
+      setArchiving(false);
     }
   };
 
@@ -378,6 +434,7 @@ export function App() {
         targets={targets}
         sessionsByTarget={sessionsByTarget}
         sessionStatuses={sessionStatuses}
+        unreadSessions={unreadSessions}
         selectedTargetId={selectedTargetId}
         selectedSessionId={selectedSessionId}
         config={config}
@@ -386,7 +443,7 @@ export function App() {
         onSelectTarget={handleSelectTarget}
         onSelectSession={handleSelectSession}
         onNewSession={(tid) => void handleNewSession(tid)}
-        onArchiveSession={(tid, sid) => void handleArchiveSession(tid, sid)}
+        onArchiveSession={(tid, sid) => handleRequestArchiveSession(tid, sid)}
         onDeleteSession={(tid, sid) => void handleDeleteSession(tid, sid)}
         onAddTarget={() => setTargetModalState({ open: true, editing: null })}
         onEditTarget={(t) => setTargetModalState({ open: true, editing: t })}
@@ -592,6 +649,17 @@ export function App() {
                   >
                     <MessageSquare size={14} />
                     セッション
+                    {activeTab !== "session" &&
+                      selectedTarget &&
+                      selectedSessionId &&
+                      unreadSessions[
+                        sessionKeyOf(selectedTarget.id, selectedSessionId)
+                      ] && (
+                        <span
+                          className="status-dot unread"
+                          title="このセッションに未確認の更新があります"
+                        />
+                      )}
                   </button>
                   <button
                     type="button"
@@ -653,12 +721,12 @@ export function App() {
                     );
                     await refreshSessions();
                   }}
-                  onArchiveSession={() =>
-                    handleArchiveSession(
+                  onArchiveSession={async () => {
+                    handleRequestArchiveSession(
                       selectedTarget.id,
                       selectedSessionMeta.session_id
-                    )
-                  }
+                    );
+                  }}
                   onUnarchiveSession={() =>
                     handleUnarchiveSession(
                       selectedTarget.id,
@@ -738,6 +806,29 @@ export function App() {
           await loadWorkspaceData();
         }}
         onOpenPlaybooks={() => setPlaybooksOpen(true)}
+      />
+
+      <ConfirmDialog
+        open={Boolean(archiveConfirm)}
+        title="セッションをアーカイブしますか？"
+        subtitle={
+          archiveConfirm
+            ? `${archiveConfirm.targetName} / ${archiveConfirm.sessionTitle}`
+            : undefined
+        }
+        description="アーカイブするとこのセッションは読み取り専用のログ状態になり、追加の指示やコマンド実行はできなくなります（あとから「復元」できます）。"
+        warning={
+          archiveConfirm?.isBusy
+            ? "現在このセッションは実行中または承認待ちです。アーカイブすると進行中の処理は中断されます。"
+            : null
+        }
+        confirmLabel={archiving ? "アーカイブ中..." : "アーカイブする"}
+        danger={Boolean(archiveConfirm?.isBusy)}
+        busy={archiving}
+        onConfirm={handleConfirmArchiveSession}
+        onCancel={() => {
+          if (!archiving) setArchiveConfirm(null);
+        }}
       />
 
       <PlaybooksModal

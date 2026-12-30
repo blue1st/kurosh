@@ -1,5 +1,6 @@
 use crate::config::{ensure_initialized, local_overrides_path};
 use crate::hosts::validate_alias;
+use crate::local_refs::{normalize_reference_dirs, ReferenceDir};
 use crate::targets::TargetAccess;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -35,6 +36,10 @@ pub struct LocalTargetOverride {
     pub working_dir: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cli_binary: Option<String>,
+
+    // Target-level local read-only reference directories (machine-specific; never committed to shared Git workspace)
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reference_dirs: Vec<ReferenceDir>,
 }
 
 fn clean_opt(s: Option<String>) -> Option<String> {
@@ -53,19 +58,24 @@ impl LocalTargetOverride {
             aws_profile: clean_opt(self.aws_profile),
             working_dir: clean_opt(self.working_dir),
             cli_binary: clean_opt(self.cli_binary),
+            reference_dirs: normalize_reference_dirs(self.reference_dirs),
         }
     }
 
+    pub fn has_access_override(&self) -> bool {
+        self.ssh_alias.is_some()
+            || self.hostname.is_some()
+            || self.user.is_some()
+            || self.port.is_some()
+            || self.proxy_jump.is_some()
+            || self.kube_context.is_some()
+            || self.aws_profile.is_some()
+            || self.working_dir.is_some()
+            || self.cli_binary.is_some()
+    }
+
     pub fn is_empty(&self) -> bool {
-        self.ssh_alias.is_none()
-            && self.hostname.is_none()
-            && self.user.is_none()
-            && self.port.is_none()
-            && self.proxy_jump.is_none()
-            && self.kube_context.is_none()
-            && self.aws_profile.is_none()
-            && self.working_dir.is_none()
-            && self.cli_binary.is_none()
+        !self.has_access_override() && self.reference_dirs.is_empty()
     }
 
     /// Overlay non-empty personal override fields onto a shared TargetAccess.
@@ -156,7 +166,7 @@ pub fn load_all_overrides() -> BTreeMap<String, LocalTargetOverride> {
 
 pub fn save_target_override(
     target_id: &str,
-    override_input: LocalTargetOverride,
+    mut override_input: LocalTargetOverride,
 ) -> Result<Option<LocalTargetOverride>, String> {
     ensure_initialized()?;
     let id = target_id.trim();
@@ -164,6 +174,14 @@ pub fn save_target_override(
 
     let path = local_overrides_path()?;
     let mut file = load_overrides_from(&path);
+    // Preserve existing reference_dirs when caller only updates access overrides
+    if override_input.reference_dirs.is_empty() {
+        if let Some(existing) = file.targets.get(id) {
+            if !existing.reference_dirs.is_empty() {
+                override_input.reference_dirs = existing.reference_dirs.clone();
+            }
+        }
+    }
     let normalized = override_input.normalized();
     if normalized.is_empty() {
         file.targets.remove(id);
@@ -176,7 +194,55 @@ pub fn save_target_override(
     }
 }
 
+/// Update ONLY the target-level `reference_dirs` in `~/.kurosh/local-overrides.yaml`,
+/// leaving personal access overrides (SSH/K8s/AWS/working_dir) untouched.
+pub fn save_target_reference_dirs(
+    target_id: &str,
+    reference_dirs: Vec<ReferenceDir>,
+) -> Result<Vec<ReferenceDir>, String> {
+    ensure_initialized()?;
+    let id = target_id.trim();
+    validate_alias(id)?;
+
+    let path = local_overrides_path()?;
+    let mut file = load_overrides_from(&path);
+    let mut entry = file.targets.remove(id).unwrap_or_default();
+    let cleaned = normalize_reference_dirs(reference_dirs);
+    entry.reference_dirs = cleaned.clone();
+
+    if !entry.is_empty() {
+        file.targets.insert(id.to_string(), entry);
+    }
+    save_overrides_to(&path, &file)?;
+    Ok(cleaned)
+}
+
+/// Clear ONLY the personal access overrides while preserving any attached `reference_dirs`.
 pub fn delete_target_override(target_id: &str) -> Result<(), String> {
+    let id = target_id.trim();
+    validate_alias(id)?;
+    let path = local_overrides_path()?;
+    if !path.exists() {
+        return Ok(());
+    }
+    let mut file = load_overrides_from(&path);
+    if let Some(existing) = file.targets.remove(id) {
+        if !existing.reference_dirs.is_empty() {
+            file.targets.insert(
+                id.to_string(),
+                LocalTargetOverride {
+                    reference_dirs: existing.reference_dirs,
+                    ..Default::default()
+                },
+            );
+        }
+        save_overrides_to(&path, &file)?;
+    }
+    Ok(())
+}
+
+/// Completely remove all local overrides (including reference_dirs) when deleting a target.
+pub fn remove_all_target_overrides(target_id: &str) -> Result<(), String> {
     let id = target_id.trim();
     validate_alias(id)?;
     let path = local_overrides_path()?;

@@ -90,6 +90,9 @@ export function AuditLogViewer({
         return "badge badge-human";
       case "web_fetched":
         return "badge badge-web";
+      case "local_ref_read":
+      case "session_refs_updated":
+        return "badge badge-ref";
       case "command_skipped":
         return "badge badge-warn";
       case "error":

@@ -7,7 +7,6 @@ import {
   FileSpreadsheet,
   ListChecks,
   Loader2,
-  PanelRightClose,
   Play,
   SkipForward,
   Square,
@@ -15,6 +14,7 @@ import {
 import type {
   CommandTimelineItem,
   HumanCommandTimelineItem,
+  LocalRefTimelineItem,
   PlanStep,
   SessionRuntimeState,
   WebFetchTimelineItem,
@@ -28,7 +28,6 @@ interface PlanProgressSidebarProps {
   onStop: () => void;
   onProposeRunbook: () => void;
   onExportReport: () => void;
-  onClose: () => void;
 }
 
 function deriveFallbackSteps(runtime: SessionRuntimeState): PlanStep[] {
@@ -44,6 +43,23 @@ function deriveFallbackSteps(runtime: SessionRuntimeState): PlanStep[] {
               ? "in_progress"
               : "blocked",
         detail: item.purpose || item.url,
+      });
+    } else if (item.kind === "local_ref") {
+      steps.push({
+        title:
+          item.request.purpose ||
+          `資料参照: ${item.request.source_id} (${item.request.action})`,
+        status:
+          item.state === "completed"
+            ? "done"
+            : item.state === "reading"
+              ? "in_progress"
+              : "blocked",
+        detail:
+          item.result?.summary ||
+          item.request.path ||
+          item.request.query ||
+          item.request.source_id,
       });
     } else if (item.kind === "command") {
       const status =
@@ -85,7 +101,6 @@ export function PlanProgressSidebar({
   onStop,
   onProposeRunbook,
   onExportReport,
-  onClose,
 }: PlanProgressSidebarProps) {
   const hasExplicitPlan = runtime.planSteps.length > 0;
 
@@ -99,6 +114,7 @@ export function PlanProgressSidebar({
     let writeApproved = 0;
     let human = 0;
     let web = 0;
+    let localRef = 0;
 
     for (const item of runtime.timeline) {
       if (item.kind === "command") {
@@ -111,10 +127,12 @@ export function PlanProgressSidebar({
         if ((item as HumanCommandTimelineItem).state === "completed") human += 1;
       } else if (item.kind === "web_fetch") {
         if ((item as WebFetchTimelineItem).state === "completed") web += 1;
+      } else if (item.kind === "local_ref") {
+        if ((item as LocalRefTimelineItem).state === "completed") localRef += 1;
       }
     }
 
-    return { readonlyAuto, writeApproved, human, web };
+    return { readonlyAuto, writeApproved, human, web, localRef };
   }, [runtime.timeline]);
 
   const doneCount = steps.filter(
@@ -148,6 +166,7 @@ export function PlanProgressSidebar({
     stats.readonlyAuto > 0 ? `RO ${stats.readonlyAuto}` : null,
     stats.writeApproved > 0 ? `Write ${stats.writeApproved}` : null,
     stats.human > 0 ? `手動 ${stats.human}` : null,
+    stats.localRef > 0 ? `資料 ${stats.localRef}` : null,
     stats.web > 0 ? `Web ${stats.web}` : null,
   ]
     .filter(Boolean)
@@ -160,15 +179,6 @@ export function PlanProgressSidebar({
           <ListChecks size={14} color="var(--accent)" />
           <span style={{ fontWeight: 600, fontSize: "12.5px" }}>計画・進捗</span>
         </div>
-        <button
-          type="button"
-          className="mini-icon-btn"
-          onClick={onClose}
-          title="閉じる (Cmd + .)"
-          aria-label="計画サイドバーを閉じる"
-        >
-          <PanelRightClose size={14} />
-        </button>
       </div>
 
       <div className="plan-sidebar-body">

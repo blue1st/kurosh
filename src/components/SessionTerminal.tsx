@@ -220,6 +220,9 @@ export function SessionTerminal({
         <div className="terminal-header-left">
           <TerminalIcon size={13} color="var(--accent)" />
           <span style={{ fontWeight: 600, fontSize: "12px" }}>ターミナル</span>
+          <span className="mono" style={{ fontSize: "11px", color: "var(--text-muted)" }}>
+            ({entries.length})
+          </span>
 
           <div className="terminal-filter-group" role="group" aria-label="表示フィルタ">
             {(

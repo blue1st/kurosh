@@ -6,15 +6,21 @@ import {
   ArchiveRestore,
   Check,
   CheckCircle2,
+  ChevronUp,
   Copy,
   Edit3,
   ExternalLink,
   Filter,
+  FolderGit2,
+  FolderOpen,
+  FolderPlus,
+  GitBranch,
   Globe,
   KeyRound,
-  ListChecks,
   Loader2,
   Lock,
+  PanelRightClose,
+  PanelRightOpen,
   Play,
   Send,
   ShieldAlert,
@@ -23,6 +29,7 @@ import {
   Square,
   Terminal,
   User,
+  X,
 } from "lucide-react";
 import { api } from "../api";
 import {
@@ -38,6 +45,8 @@ import { SessionTerminal } from "./SessionTerminal";
 import type {
   CommandTimelineItem,
   KuroshConfig,
+  ReferenceDir,
+  ResolvedReferenceDir,
   SessionRuntimeState,
   SessionSummary,
   TargetRecord,
@@ -90,11 +99,100 @@ export function SessionWorkspace({
   const [reportOpen, setReportOpen] = useState(false);
   const [shareHumanWithAi, setShareHumanWithAi] = useState(true);
 
+  // Reference directories (target-level + session-level)
+  const [resolvedRefs, setResolvedRefs] = useState<ResolvedReferenceDir[]>([]);
+  const [manualRefOpen, setManualRefOpen] = useState(false);
+  const [manualRefPath, setManualRefPath] = useState("");
+  const [manualRefLabel, setManualRefLabel] = useState("");
+  const [refsBusy, setRefsBusy] = useState(false);
+  const [refsNotice, setRefsNotice] = useState<string | null>(null);
+
   const timelineEndRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     setTitleDraft(sessionMeta.title);
   }, [sessionMeta.title]);
+
+  useEffect(() => {
+    let active = true;
+    setRefsNotice(null);
+    setManualRefOpen(false);
+    setManualRefPath("");
+    setManualRefLabel("");
+    api
+      .getSessionReferenceDirs(target.id, sessionMeta.session_id)
+      .then((list) => {
+        if (active) setResolvedRefs(list);
+      })
+      .catch(() => {
+        if (active) setResolvedRefs([]);
+      });
+    return () => {
+      active = false;
+    };
+  }, [target.id, target.reference_dirs, sessionMeta.session_id]);
+
+  const currentSessionRefDirs = (): ReferenceDir[] =>
+    resolvedRefs
+      .filter((r) => r.scope === "session")
+      .map((r) => ({ id: r.id, path: r.path, label: r.label ?? null }));
+
+  const updateSessionRefs = async (next: ReferenceDir[]) => {
+    setRefsBusy(true);
+    setRefsNotice(null);
+    try {
+      const updated = await api.setSessionReferenceDirs(
+        target.id,
+        sessionMeta.session_id,
+        next
+      );
+      setResolvedRefs(updated);
+    } catch (err) {
+      setRefsNotice(String(err));
+    } finally {
+      setRefsBusy(false);
+    }
+  };
+
+  const handlePickSessionRefDir = async () => {
+    if (isArchived || refsBusy) return;
+    setRefsNotice(null);
+    try {
+      const picked = await api.pickReferenceDirectory(
+        "このセッションで参照する資料ディレクトリを選択"
+      );
+      if (!picked) return;
+      const existing = currentSessionRefDirs();
+      if (resolvedRefs.some((r) => r.path === picked)) {
+        return;
+      }
+      await updateSessionRefs([
+        ...existing,
+        { id: "", path: picked, label: null },
+      ]);
+    } catch (err) {
+      setRefsNotice(String(err));
+    }
+  };
+
+  const handleAddManualSessionRef = async () => {
+    const trimmed = manualRefPath.trim();
+    if (!trimmed || isArchived || refsBusy) return;
+    const existing = currentSessionRefDirs();
+    await updateSessionRefs([
+      ...existing,
+      { id: "", path: trimmed, label: manualRefLabel.trim() || null },
+    ]);
+    setManualRefPath("");
+    setManualRefLabel("");
+    setManualRefOpen(false);
+  };
+
+  const handleRemoveSessionRef = async (refId: string) => {
+    if (isArchived || refsBusy) return;
+    const next = currentSessionRefDirs().filter((r) => r.id !== refId);
+    await updateSessionRefs(next);
+  };
 
   useEffect(() => {
     const onGlobalKey = (e: KeyboardEvent) => {
@@ -187,6 +285,11 @@ export function SessionWorkspace({
 
   const quickPrompts = QUICK_PROMPTS_BY_KIND[target.kind];
   const maxSteps = Math.max(1, config.llm.max_steps || 6);
+  const terminalEntryCount = runtime.timeline.filter(
+    (it) =>
+      (it.kind === "command" && it.state !== "pending_approval") ||
+      it.kind === "human_command"
+  ).length;
 
   return (
     <div className="session-container">
@@ -266,29 +369,23 @@ export function SessionWorkspace({
           )}
           <button
             type="button"
-            className={`btn btn-sm ${terminalOpen ? "" : "btn-ghost"}`}
-            onClick={() => setTerminalOpen((v) => !v)}
-            title="セッションターミナルを開閉 (Cmd+J)"
-          >
-            <Terminal size={13} />
-            ターミナル (
-            {
-              runtime.timeline.filter(
-                (it) =>
-                  (it.kind === "command" && it.state !== "pending_approval") ||
-                  it.kind === "human_command"
-              ).length
-            }
-            )
-          </button>
-          <button
-            type="button"
-            className={`btn btn-sm ${planOpen ? "" : "btn-ghost"}`}
+            className={`btn btn-sm btn-icon-only ${planOpen ? "" : "btn-ghost"}`}
             onClick={() => setPlanOpen((v) => !v)}
-            title="作業計画・進捗サイドバーを開閉 (Cmd + .)"
+            title={
+              planOpen
+                ? "右サイドバーを閉じる (Cmd + .)"
+                : "右サイドバーを開く (Cmd + .)"
+            }
+            aria-label={
+              planOpen ? "右サイドバーを閉じる" : "右サイドバーを開く"
+            }
+            aria-pressed={planOpen}
           >
-            <ListChecks size={13} />
-            計画
+            {planOpen ? (
+              <PanelRightClose size={14} />
+            ) : (
+              <PanelRightOpen size={14} />
+            )}
           </button>
         </div>
       </div>
@@ -479,6 +576,96 @@ export function SessionWorkspace({
                       <details className="kurosh-details">
                         <summary>
                           取得テキストを展開 ({item.result.content.length} chars)
+                        </summary>
+                        <div className="details-body">
+                          <pre className="raw-log">{item.result.content}</pre>
+                        </div>
+                      </details>
+                    )}
+                  </div>
+                </article>
+              );
+            }
+
+            if (item.kind === "local_ref") {
+              const actionLabel = item.request.action.toUpperCase();
+              const scopeTag =
+                item.result?.source_scope === "session" ? "Session" : "Target";
+              return (
+                <article key={item.id} className="cmd-card ref">
+                  <div className="cmd-card-header">
+                    <div className="cmd-card-badges">
+                      <span className="badge badge-ref">
+                        <FolderGit2 size={12} /> 資料 · {actionLabel}
+                      </span>
+                      <span className="badge badge-muted mono">
+                        {item.result?.source_label || item.request.source_id}
+                      </span>
+                      {item.result && (
+                        <span className="badge badge-muted">{scopeTag}</span>
+                      )}
+                      {item.result?.git_branch && (
+                        <span
+                          className="badge badge-muted mono"
+                          title={
+                            item.result.git_dirty
+                              ? "ローカルに未コミット変更あり"
+                              : "Git ブランチ"
+                          }
+                        >
+                          <GitBranch size={10} /> {item.result.git_branch}
+                          {item.result.git_dirty ? "*" : ""}
+                        </span>
+                      )}
+                      {item.state === "reading" && (
+                        <span className="badge badge-muted">
+                          <Loader2 size={12} className="spin" /> 読み取り中...
+                        </span>
+                      )}
+                      {item.state === "error" && (
+                        <span className="badge badge-danger">読み取り失敗</span>
+                      )}
+                      {item.result && item.result.masked_secrets > 0 && (
+                        <span
+                          className="badge badge-safe"
+                          title="LLM 送信前に機密情報を自動マスクしました"
+                        >
+                          <Lock size={10} /> {item.result.masked_secrets}件マスク
+                        </span>
+                      )}
+                    </div>
+                    <div className="cmd-card-meta">
+                      {item.result && (
+                        <span className="mono">{item.result.duration_ms} ms</span>
+                      )}
+                      {item.result?.truncated && <span>truncated</span>}
+                      <span>{item.timestamp}</span>
+                    </div>
+                  </div>
+                  <div className="cmd-card-body">
+                    <div
+                      className="mono"
+                      style={{
+                        fontSize: "12px",
+                        color: "var(--text-primary)",
+                        wordBreak: "break-all",
+                      }}
+                    >
+                      {item.result?.summary ||
+                        `${item.request.source_id}: ${item.request.action} ${item.request.path || item.request.query || "."}`}
+                    </div>
+                    {item.request.purpose && (
+                      <div style={{ fontSize: "12px", color: "var(--text-muted)" }}>
+                        {item.request.purpose}
+                      </div>
+                    )}
+                    {item.errorMessage && (
+                      <div className="msg-notice error">{item.errorMessage}</div>
+                    )}
+                    {item.result && (
+                      <details className="kurosh-details">
+                        <summary>
+                          参照内容を展開 ({item.result.content.length} chars)
                         </summary>
                         <div className="details-body">
                           <pre className="raw-log">{item.result.content}</pre>
@@ -1071,6 +1258,117 @@ export function SessionWorkspace({
         </div>
       ) : (
         <div className="composer">
+          <div className="ref-context-bar" aria-label="参照資料ディレクトリ">
+            <span className="ref-context-label">
+              <FolderOpen size={12} />
+              参照資料:
+            </span>
+            {resolvedRefs.map((refDir) => (
+              <span
+                key={`${refDir.scope}-${refDir.id}`}
+                className={`ref-chip ${refDir.scope === "session" ? "session" : ""} ${!refDir.exists ? "missing" : ""}`}
+                title={`${refDir.path} (${refDir.scope === "target" ? "ターゲット常設" : "このセッション限定"})${refDir.is_git_repo ? ` · git:${refDir.git_branch ?? "detached"}${refDir.git_dirty ? " (dirty)" : ""}` : ""}${!refDir.exists ? " · ディレクトリが見つかりません" : ""}`}
+              >
+                <FolderGit2 size={11} />
+                <span className="mono">{refDir.label || refDir.id}</span>
+                {refDir.is_git_repo && refDir.git_branch && (
+                  <span className="ref-chip-branch">
+                    <GitBranch size={10} />
+                    {refDir.git_branch}
+                    {refDir.git_dirty ? "*" : ""}
+                  </span>
+                )}
+                <span className="ref-chip-scope">
+                  {refDir.scope === "target" ? "Target" : "Session"}
+                </span>
+                {!refDir.exists && <span>(未検出)</span>}
+                {refDir.scope === "session" && (
+                  <button
+                    type="button"
+                    className="ref-chip-remove"
+                    disabled={refsBusy}
+                    onClick={() => void handleRemoveSessionRef(refDir.id)}
+                    title="このセッションから参照を解除"
+                    aria-label={`${refDir.id} の参照を解除`}
+                  >
+                    <X size={11} />
+                  </button>
+                )}
+              </span>
+            ))}
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              style={{ padding: "2px 8px", fontSize: "11px" }}
+              disabled={refsBusy}
+              onClick={() => void handlePickSessionRefDir()}
+              title="このセッションで AI が Read-only 参照できるローカルフォルダを追加"
+            >
+              <FolderPlus size={12} />
+              資料フォルダを追加
+            </button>
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              style={{ padding: "2px 7px", fontSize: "11px" }}
+              disabled={refsBusy}
+              onClick={() => setManualRefOpen((v) => !v)}
+              title="パスを直接入力して追加"
+            >
+              パス入力
+            </button>
+          </div>
+
+          {manualRefOpen && (
+            <form
+              className="ref-manual-form"
+              onSubmit={(e) => {
+                e.preventDefault();
+                void handleAddManualSessionRef();
+              }}
+            >
+              <input
+                type="text"
+                className="mono"
+                style={{ flex: "1 1 220px" }}
+                value={manualRefPath}
+                onChange={(e) => setManualRefPath(e.target.value)}
+                placeholder="例: ~/src/composer-dags"
+                autoFocus
+              />
+              <input
+                type="text"
+                style={{ flex: "0 1 150px" }}
+                value={manualRefLabel}
+                onChange={(e) => setManualRefLabel(e.target.value)}
+                placeholder="ラベル（任意）"
+              />
+              <button
+                type="submit"
+                className="btn btn-primary btn-sm"
+                disabled={!manualRefPath.trim() || refsBusy}
+              >
+                追加
+              </button>
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                onClick={() => setManualRefOpen(false)}
+              >
+                キャンセル
+              </button>
+            </form>
+          )}
+
+          {refsNotice && (
+            <div
+              className="msg-notice error"
+              style={{ marginBottom: "6px", padding: "5px 10px", fontSize: "12px" }}
+            >
+              {refsNotice}
+            </div>
+          )}
+
           <div className="composer-box">
             <textarea
               value={input}
@@ -1140,7 +1438,7 @@ export function SessionWorkspace({
         </div>
       )}
 
-      {terminalOpen && (
+      {terminalOpen ? (
         <SessionTerminal
           target={target}
           timeline={runtime.timeline}
@@ -1161,6 +1459,33 @@ export function SessionWorkspace({
           onOpenExternalTerminal={(cmd) => void handleOpenExternalTerminal(cmd)}
           onClose={() => setTerminalOpen(false)}
         />
+      ) : (
+        <button
+          type="button"
+          className="terminal-collapsed-bar"
+          onClick={() => setTerminalOpen(true)}
+          title="ターミナルを開く (Cmd+J)"
+          aria-label="ターミナルを開く"
+        >
+          <span className="terminal-header-left">
+            <Terminal size={13} color="var(--accent)" />
+            <span style={{ fontWeight: 600, fontSize: "12px" }}>ターミナル</span>
+            <span className="mono" style={{ fontSize: "11px", color: "var(--text-muted)" }}>
+              ({terminalEntryCount})
+            </span>
+            {runtime.runningHuman && (
+              <span className="badge badge-human" style={{ padding: "0 6px", fontSize: "10px" }}>
+                <Loader2 size={10} className="spin" /> 実行中
+              </span>
+            )}
+          </span>
+          <span className="terminal-header-right">
+            <span className="mono" style={{ fontSize: "10.5px", color: "var(--text-muted)" }}>
+              ⌘J
+            </span>
+            <ChevronUp size={15} color="var(--text-muted)" />
+          </span>
+        </button>
       )}
         </div>
 
@@ -1173,7 +1498,6 @@ export function SessionWorkspace({
             onStop={() => sessionRunner.stopSession(sKey)}
             onProposeRunbook={() => setRunbookOpen(true)}
             onExportReport={() => setReportOpen(true)}
-            onClose={() => setPlanOpen(false)}
           />
         )}
       </div>

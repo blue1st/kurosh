@@ -150,6 +150,24 @@ fn build_session_digest(entries: &[SessionLogEntry], cfg: &KuroshConfig) -> Stri
                     .unwrap_or("");
                 parts.push(format!("[WEB REF] {title} ({url})"));
             }
+            "local_ref_read" => {
+                let src = e
+                    .payload
+                    .get("source_id")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("");
+                let action = e
+                    .payload
+                    .get("action")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("");
+                let summary = e
+                    .payload
+                    .get("summary")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("");
+                parts.push(format!("[LOCAL REF] {src} ({action}): {summary}"));
+            }
             _ => {}
         }
     }

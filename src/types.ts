@@ -169,6 +169,24 @@ export interface TargetAccess {
   dataflow_job_prefix?: string | null;
 }
 
+export interface ReferenceDir {
+  id: string;
+  path: string;
+  label?: string | null;
+}
+
+export interface ResolvedReferenceDir {
+  id: string;
+  path: string;
+  resolved_path: string;
+  label?: string | null;
+  scope: "target" | "session" | string;
+  exists: boolean;
+  is_git_repo: boolean;
+  git_branch?: string | null;
+  git_dirty: boolean;
+}
+
 export interface LocalTargetOverride {
   ssh_alias?: string | null;
   hostname?: string | null;
@@ -179,6 +197,7 @@ export interface LocalTargetOverride {
   aws_profile?: string | null;
   working_dir?: string | null;
   cli_binary?: string | null;
+  reference_dirs?: ReferenceDir[];
 }
 
 export interface PlaybookRecord {
@@ -219,6 +238,8 @@ export interface TargetRecord {
   /** Personal machine-local overrides stored in ~/.kurosh/local-overrides.yaml */
   local_override?: LocalTargetOverride | null;
   has_local_override?: boolean;
+  /** Target-level local read-only reference directories (persisted locally per machine) */
+  reference_dirs?: ReferenceDir[];
   /** Optional relative subfolder under targets/ (e.g. "prod") */
   group?: string | null;
   relative_path?: string | null;
@@ -306,6 +327,35 @@ export interface PlannedWebFetch {
   purpose: string;
 }
 
+export type LocalRefAction = "list" | "search" | "read" | "git_log" | string;
+
+export interface PlannedLocalRefRead {
+  source_id: string;
+  action: LocalRefAction;
+  path?: string | null;
+  query?: string | null;
+  start_line?: number | null;
+  end_line?: number | null;
+  limit?: number | null;
+  purpose: string;
+}
+
+export interface LocalRefReadResult {
+  source_id: string;
+  source_label?: string | null;
+  source_scope: "target" | "session" | string;
+  action: LocalRefAction;
+  path?: string | null;
+  query?: string | null;
+  summary: string;
+  content: string;
+  truncated: boolean;
+  masked_secrets: number;
+  duration_ms: number;
+  git_branch?: string | null;
+  git_dirty: boolean;
+}
+
 export type PlanStepStatus =
   | "pending"
   | "in_progress"
@@ -326,6 +376,7 @@ export interface AgentPlan {
   risk_level: RiskLevel;
   commands: PlannedCommand[];
   web_fetches?: PlannedWebFetch[];
+  local_refs?: PlannedLocalRefRead[];
   plan_steps?: PlanStep[];
   rollback_hint: string | null;
   raw_response: string;
@@ -508,12 +559,23 @@ export interface WebFetchTimelineItem {
   timestamp: string;
 }
 
+export interface LocalRefTimelineItem {
+  id: string;
+  kind: "local_ref";
+  request: PlannedLocalRefRead;
+  state: "reading" | "completed" | "error";
+  result?: LocalRefReadResult;
+  errorMessage?: string;
+  timestamp: string;
+}
+
 export type TimelineItem =
   | UserTimelineItem
   | AssistantTimelineItem
   | CommandTimelineItem
   | HumanCommandTimelineItem
   | WebFetchTimelineItem
+  | LocalRefTimelineItem
   | SystemNoticeItem;
 
 export type SessionRunStatus =
@@ -535,4 +597,5 @@ export interface SessionRuntimeState {
   statusLabel: string | null;
   pendingApprovalId: string | null;
   runningHuman: boolean;
+  hasUnread: boolean;
 }

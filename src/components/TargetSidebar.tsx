@@ -33,6 +33,7 @@ interface TargetSidebarProps {
   targets: TargetRecord[];
   sessionsByTarget: Record<string, SessionSummary[]>;
   sessionStatuses: Record<string, SessionRunStatus>;
+  unreadSessions: Record<string, boolean>;
   selectedTargetId: string | null;
   selectedSessionId: string | null;
   config: KuroshConfig | null;
@@ -65,6 +66,7 @@ export function TargetSidebar({
   targets,
   sessionsByTarget,
   sessionStatuses,
+  unreadSessions,
   selectedTargetId,
   selectedSessionId,
   config,
@@ -93,6 +95,21 @@ export function TargetSidebar({
   const waitingTotal = Object.values(sessionStatuses).filter(
     (s) => s === "waiting_approval"
   ).length;
+  const unreadTotal = Object.entries(sessionsByTarget).reduce(
+    (acc, [tid, list]) =>
+      acc +
+      list.filter((s) => {
+        if (s.archived) return false;
+        const key = sessionKeyOf(tid, s.session_id);
+        const st = sessionStatuses[key] ?? "idle";
+        return (
+          Boolean(unreadSessions[key]) &&
+          st !== "running" &&
+          st !== "waiting_approval"
+        );
+      }).length,
+    0
+  );
 
   const presentKinds = Array.from(new Set(targets.map((t) => t.kind)));
   const presentGroups = Array.from(
@@ -306,14 +323,26 @@ export function TargetSidebar({
             const isActiveTarget = selectedTargetId === target.id;
             const targetHasWaiting = targetSessions.some(
               (s) =>
+                !s.archived &&
                 sessionStatuses[sessionKeyOf(target.id, s.session_id)] ===
-                "waiting_approval"
+                  "waiting_approval"
             );
             const targetHasRunning = targetSessions.some(
               (s) =>
+                !s.archived &&
                 sessionStatuses[sessionKeyOf(target.id, s.session_id)] ===
-                "running"
+                  "running"
             );
+            const targetUnreadCount = targetSessions.filter((s) => {
+              if (s.archived) return false;
+              const key = sessionKeyOf(target.id, s.session_id);
+              const st = sessionStatuses[key] ?? "idle";
+              return (
+                Boolean(unreadSessions[key]) &&
+                st !== "running" &&
+                st !== "waiting_approval"
+              );
+            }).length;
             const envClass =
               target.env?.toLowerCase() === "prod"
                 ? "env-pill env-prod"
@@ -381,6 +410,12 @@ export function TargetSidebar({
                             color="var(--accent)"
                           />
                         )}
+                        {targetUnreadCount > 0 && (
+                          <span
+                            className="status-dot unread"
+                            title={`未確認の更新があるセッションが ${targetUnreadCount} 件あります`}
+                          />
+                        )}
                       </span>
                       {target.env && <span className={envClass}>{target.env}</span>}
                     </div>
@@ -436,14 +471,17 @@ export function TargetSidebar({
                   const renderSessionRow = (sess: SessionSummary) => {
                     const isActiveSess =
                       isActiveTarget && selectedSessionId === sess.session_id;
-                    const sessStatus =
-                      sessionStatuses[
-                        sessionKeyOf(target.id, sess.session_id)
-                      ] ?? "idle";
+                    const sKey = sessionKeyOf(target.id, sess.session_id);
+                    const sessStatus = sessionStatuses[sKey] ?? "idle";
+                    const hasUnread =
+                      !sess.archived &&
+                      Boolean(unreadSessions[sKey]) &&
+                      sessStatus !== "running" &&
+                      sessStatus !== "waiting_approval";
                     return (
                       <div
                         key={sess.session_id}
-                        className={`session-item ${isActiveSess ? "active" : ""} ${sess.archived ? "archived" : ""}`}
+                        className={`session-item ${isActiveSess ? "active" : ""} ${sess.archived ? "archived" : ""} ${hasUnread ? "unread" : ""}`}
                       >
                         <button
                           type="button"
@@ -453,7 +491,15 @@ export function TargetSidebar({
                           }
                         >
                           <span className="session-item-title">
-                            {sess.title}
+                            {hasUnread && (
+                              <span
+                                className="status-dot unread inline"
+                                aria-hidden="true"
+                              />
+                            )}
+                            <span className="session-item-title-text">
+                              {sess.title}
+                            </span>
                           </span>
                           <span className="session-item-meta">
                             <span>{formatSessionDate(sess.updated_at)}</span>
@@ -479,6 +525,14 @@ export function TargetSidebar({
                                   一時停止
                                 </span>
                               )}
+                            {hasUnread && (
+                              <span
+                                className="sess-status-pill unread"
+                                title="未確認の更新があります"
+                              >
+                                未確認
+                              </span>
+                            )}
                           </span>
                         </button>
                         {!sess.archived && (
@@ -556,13 +610,23 @@ export function TargetSidebar({
           <span className="llm-pill-model">
             {config?.llm.model || "LLM 未設定"}
           </span>
-          {waitingTotal > 0 ? (
-            <span style={{ color: "var(--warn)", fontWeight: 600, flexShrink: 0 }}>
-              承認待ち {waitingTotal}
-            </span>
-          ) : runningTotal > 0 ? (
-            <span style={{ color: "var(--accent)", fontWeight: 600, flexShrink: 0 }}>
-              実行中 {runningTotal}/{MAX_CONCURRENT_RUNNING}
+          {waitingTotal > 0 || runningTotal > 0 || unreadTotal > 0 ? (
+            <span className="sidebar-footer-badges">
+              {waitingTotal > 0 && (
+                <span style={{ color: "var(--warn)", fontWeight: 600 }}>
+                  承認待ち {waitingTotal}
+                </span>
+              )}
+              {runningTotal > 0 && (
+                <span style={{ color: "var(--accent)", fontWeight: 600 }}>
+                  実行中 {runningTotal}/{MAX_CONCURRENT_RUNNING}
+                </span>
+              )}
+              {unreadTotal > 0 && (
+                <span style={{ color: "var(--safe)", fontWeight: 600 }}>
+                  未確認 {unreadTotal}
+                </span>
+              )}
             </span>
           ) : (
             <span style={{ color: "var(--text-muted)", flexShrink: 0 }}>

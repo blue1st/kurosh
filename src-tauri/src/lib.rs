@@ -3,6 +3,7 @@ mod discovery;
 mod executor;
 mod hosts;
 mod llm;
+mod local_refs;
 mod log_filter;
 mod onboarding;
 mod overrides;
@@ -22,6 +23,7 @@ mod workspace;
 use config::{KuroshConfig, LlmProvider};
 use discovery::{CloudRunServiceInfo, KubeContextInfo};
 use llm::{AgentPlan, ChatMessage, LlmTestResult};
+use local_refs::{LocalRefReadResult, PlannedLocalRefRead, ReferenceDir, ResolvedReferenceDir};
 use onboarding::EnvironmentReadiness;
 use overrides::LocalTargetOverride;
 use playbooks::{PlaybookRecord, SavePlaybookInput};
@@ -166,6 +168,48 @@ fn delete_target_override(target_id: String) -> Result<TargetRecord, String> {
 }
 
 #[tauri::command]
+fn pick_reference_directory(prompt: Option<String>) -> Result<Option<String>, String> {
+    local_refs::pick_reference_directory(prompt.as_deref())
+}
+
+#[tauri::command]
+fn save_target_reference_dirs(
+    target_id: String,
+    reference_dirs: Vec<ReferenceDir>,
+) -> Result<TargetRecord, String> {
+    overrides::save_target_reference_dirs(&target_id, reference_dirs)?;
+    targets::get_target(&target_id)
+}
+
+#[tauri::command]
+fn get_session_reference_dirs(
+    target_id: String,
+    session_id: String,
+) -> Result<Vec<ResolvedReferenceDir>, String> {
+    let target = targets::get_target(&target_id)?;
+    let session_dirs = session::get_session_reference_dirs(&target_id, &session_id)?;
+    Ok(local_refs::resolve_reference_dirs(
+        &target.reference_dirs,
+        &session_dirs,
+    ))
+}
+
+#[tauri::command]
+fn set_session_reference_dirs(
+    target_id: String,
+    session_id: String,
+    reference_dirs: Vec<ReferenceDir>,
+) -> Result<Vec<ResolvedReferenceDir>, String> {
+    ensure_session_active(&target_id, &session_id)?;
+    let target = targets::get_target(&target_id)?;
+    let saved = session::set_session_reference_dirs(&target_id, &session_id, reference_dirs)?;
+    Ok(local_refs::resolve_reference_dirs(
+        &target.reference_dirs,
+        &saved,
+    ))
+}
+
+#[tauri::command]
 fn delete_target(target_id: String) -> Result<(), String> {
     targets::delete_target(&target_id)
 }
@@ -290,8 +334,10 @@ async fn plan_next_step(
     ensure_session_active(&target_id, &session_id)?;
     let cfg = config::load_config()?;
     let target = targets::get_target(&target_id)?;
+    let session_dirs = session::get_session_reference_dirs(&target_id, &session_id).unwrap_or_default();
+    let active_refs = local_refs::resolve_reference_dirs(&target.reference_dirs, &session_dirs);
 
-    let result = llm::request_plan(&target, history, &cfg).await;
+    let result = llm::request_plan(&target, &active_refs, history, &cfg).await;
     match &result {
         Ok(plan) => {
             let _ = session::append_log(
@@ -305,6 +351,7 @@ async fn plan_next_step(
                     "risk_level": plan.risk_level,
                     "commands": plan.commands,
                     "web_fetches": plan.web_fetches,
+                    "local_refs": plan.local_refs,
                     "plan_steps": plan.plan_steps,
                     "rollback_hint": plan.rollback_hint,
                     "raw_response": plan.raw_response,
@@ -512,6 +559,51 @@ async fn fetch_web_page(
 }
 
 #[tauri::command]
+async fn read_local_reference(
+    target_id: String,
+    session_id: String,
+    request: PlannedLocalRefRead,
+) -> Result<LocalRefReadResult, String> {
+    ensure_session_active(&target_id, &session_id)?;
+    let cfg = config::load_config()?;
+    let target = targets::get_target(&target_id)?;
+    let session_dirs = session::get_session_reference_dirs(&target_id, &session_id)?;
+    let active_refs = local_refs::resolve_reference_dirs(&target.reference_dirs, &session_dirs);
+
+    let req_clone = request.clone();
+    let privacy = cfg.privacy.clone();
+    let res = tokio::task::spawn_blocking(move || {
+        local_refs::execute_reference_read(&active_refs, &req_clone, &privacy)
+    })
+    .await
+    .map_err(|e| format!("ローカル資料読み取りタスクが失敗しました: {e}"))??;
+
+    let _ = session::append_log(
+        &target_id,
+        &session_id,
+        "local_ref_read",
+        json!({
+            "source_id": res.source_id,
+            "source_label": res.source_label,
+            "source_scope": res.source_scope,
+            "action": res.action,
+            "path": res.path,
+            "query": res.query,
+            "purpose": request.purpose,
+            "summary": res.summary,
+            "content": res.content,
+            "truncated": res.truncated,
+            "masked_secrets": res.masked_secrets,
+            "duration_ms": res.duration_ms,
+            "git_branch": res.git_branch,
+            "git_dirty": res.git_dirty,
+        }),
+    );
+
+    Ok(res)
+}
+
+#[tauri::command]
 async fn propose_runbook_update(
     target_id: String,
     session_id: String,
@@ -640,6 +732,10 @@ pub fn run() {
             save_target,
             save_target_override,
             delete_target_override,
+            pick_reference_directory,
+            save_target_reference_dirs,
+            get_session_reference_dirs,
+            set_session_reference_dirs,
             delete_target,
             list_playbooks,
             save_playbook,
@@ -661,6 +757,7 @@ pub fn run() {
             execute_target_command,
             execute_human_command,
             fetch_web_page,
+            read_local_reference,
             propose_runbook_update,
             apply_runbook_update,
             generate_session_report,

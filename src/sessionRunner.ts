@@ -7,6 +7,8 @@ import type {
   CommandTimelineItem,
   HumanCommandTimelineItem,
   KuroshConfig,
+  LocalRefTimelineItem,
+  PlannedLocalRefRead,
   SessionRuntimeState,
   TargetRecord,
   TimelineItem,
@@ -29,6 +31,7 @@ export function createEmptyRuntime(loaded = false): SessionRuntimeState {
     statusLabel: null,
     pendingApprovalId: null,
     runningHuman: false,
+    hasUnread: false,
   };
 }
 
@@ -77,9 +80,32 @@ class SessionRunnerManager {
   private listeners = new Set<Listener>();
   private version = 0;
   private onSessionsMutated: (() => void) | null = null;
+  private activeViewKey: string | null = null;
 
   setSessionsMutatedCallback(cb: (() => void) | null) {
     this.onSessionsMutated = cb;
+  }
+
+  setActiveView(sKey: string | null) {
+    this.activeViewKey = sKey;
+    if (sKey) {
+      this.markRead(sKey);
+    }
+  }
+
+  markRead(sKey: string) {
+    const existing = this.states.get(sKey);
+    if (!existing || !existing.hasUnread) return;
+    this.states.set(sKey, { ...existing, hasUnread: false });
+    this.notify();
+  }
+
+  private markUnreadIfInactive(sKey: string) {
+    if (this.activeViewKey === sKey) return;
+    const prev = this.states.get(sKey);
+    if (!prev || prev.hasUnread) return;
+    this.states.set(sKey, { ...prev, hasUnread: true });
+    this.notify();
   }
 
   subscribe = (listener: Listener): (() => void) => {
@@ -180,6 +206,19 @@ class SessionRunnerManager {
     }));
   }
 
+  private patchLocalRefItem(
+    sKey: string,
+    itemId: string,
+    patch: Partial<LocalRefTimelineItem>
+  ) {
+    this.updateState(sKey, (prev) => ({
+      ...prev,
+      timeline: prev.timeline.map((it) =>
+        it.id === itemId && it.kind === "local_ref" ? { ...it, ...patch } : it
+      ),
+    }));
+  }
+
   initFreshSession(targetId: string, sessionId: string) {
     const sKey = sessionKeyOf(targetId, sessionId);
     this.states.set(sKey, createEmptyRuntime(true));
@@ -255,6 +294,7 @@ class SessionRunnerManager {
       pendingApprovalId: itemId,
       statusLabel: "人間の承認待ち（Approve / Edit / Skip）",
     }));
+    this.markUnreadIfInactive(sKey);
     return new Promise((resolve) => {
       ctrl.approvalResolver = resolve;
     });
@@ -296,6 +336,46 @@ class SessionRunnerManager {
       const msg = String(err);
       this.patchWebFetchItem(sKey, cardId, { state: "error", errorMessage: msg });
       return `<external_web_content url="${url}" error="true">\nFailed to fetch URL: ${msg}\n</external_web_content>`;
+    }
+  }
+
+  private async performLocalRefRead(
+    sKey: string,
+    targetId: string,
+    sessionId: string,
+    request: PlannedLocalRefRead
+  ): Promise<string> {
+    const cardId = uid();
+    this.appendTimeline(sKey, {
+      id: cardId,
+      kind: "local_ref",
+      request,
+      state: "reading",
+      timestamp: nowTime(),
+    });
+    const detail = request.path || request.query || ".";
+    this.updateState(sKey, (prev) => ({
+      ...prev,
+      statusLabel: `参照資料を読み取り中: ${request.source_id} (${request.action} ${detail})`,
+    }));
+    try {
+      const res = await api.readLocalReference({
+        targetId,
+        sessionId,
+        request,
+      });
+      this.patchLocalRefItem(sKey, cardId, { state: "completed", result: res });
+      const branchAttr = res.git_branch
+        ? ` git_branch="${res.git_branch}"${res.git_dirty ? ' git_dirty="true"' : ""}`
+        : "";
+      return `<local_reference_content source="${res.source_id}" scope="${res.source_scope}" action="${res.action}" summary="${res.summary}"${branchAttr}>\n${res.content}\n</local_reference_content>`;
+    } catch (err) {
+      const msg = String(err);
+      this.patchLocalRefItem(sKey, cardId, {
+        state: "error",
+        errorMessage: msg,
+      });
+      return `<local_reference_content source="${request.source_id}" action="${request.action}" error="true">\nFailed to read local reference: ${msg}\n</local_reference_content>`;
     }
   }
 
@@ -492,9 +572,12 @@ class SessionRunnerManager {
         }
 
         const plannedWebFetches = plan.web_fetches ?? [];
+        const plannedLocalRefs = plan.local_refs ?? [];
         const isFinal =
           plan.status === "done" ||
-          (plan.commands.length === 0 && plannedWebFetches.length === 0);
+          (plan.commands.length === 0 &&
+            plannedWebFetches.length === 0 &&
+            plannedLocalRefs.length === 0);
 
         if (plan.summary.trim() || plan.thought.trim()) {
           this.appendTimeline(sKey, {
@@ -507,6 +590,7 @@ class SessionRunnerManager {
             isFinal,
             timestamp: nowTime(),
           });
+          this.markUnreadIfInactive(sKey);
         }
 
         this.updateState(sKey, (prev) => ({
@@ -526,6 +610,17 @@ class SessionRunnerManager {
         }
 
         const commandFeedbackParts: string[] = [];
+
+        for (const lr of plannedLocalRefs) {
+          if (ctrl.aborted) break;
+          const snippet = await this.performLocalRefRead(
+            sKey,
+            targetId,
+            sessionId,
+            lr
+          );
+          commandFeedbackParts.push(snippet);
+        }
 
         for (const wf of plannedWebFetches) {
           if (ctrl.aborted) break;
@@ -675,6 +770,7 @@ class SessionRunnerManager {
         text: String(err),
         timestamp: nowTime(),
       });
+      this.markUnreadIfInactive(sKey);
     } finally {
       ctrl.approvalResolver = null;
       this.updateState(sKey, (prev) => ({
@@ -683,6 +779,9 @@ class SessionRunnerManager {
         runStatus: hitMaxSteps && !ctrl.aborted ? "paused_max_steps" : "idle",
         statusLabel: null,
       }));
+      if (!ctrl.aborted) {
+        this.markUnreadIfInactive(sKey);
+      }
       this.onSessionsMutated?.();
     }
   }
@@ -746,6 +845,7 @@ class SessionRunnerManager {
       });
     } finally {
       this.updateState(sKey, (prev) => ({ ...prev, runningHuman: false }));
+      this.markUnreadIfInactive(sKey);
     }
   }
 }
