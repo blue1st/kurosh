@@ -5,7 +5,31 @@ use crate::targets::{TargetKind, TargetRecord};
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use std::error::Error as _;
 use std::time::Duration;
+
+fn format_reqwest_error(err: &reqwest::Error) -> String {
+    let mut parts = vec![err.to_string()];
+    let mut source = err.source();
+    while let Some(src) = source {
+        let msg = src.to_string();
+        if !parts.last().is_some_and(|prev| prev.contains(&msg)) {
+            parts.push(msg);
+        }
+        source = src.source();
+    }
+    let joined = parts.join(" -> ");
+    #[cfg(target_os = "macos")]
+    {
+        let lower = joined.to_ascii_lowercase();
+        if lower.contains("os error 65") || lower.contains("no route to host") {
+            return format!(
+                "{joined}（macOS の「システム設定 > プライバシーとセキュリティ > ローカルネットワーク」で Kurosh の許可を確認してください）"
+            );
+        }
+    }
+    joined
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ChatMessage {
@@ -577,7 +601,7 @@ pub async fn chat_complete(
     let resp = req
         .send()
         .await
-        .map_err(|e| format!("LLM リクエスト失敗 ({endpoint}): {e}"))?;
+        .map_err(|e| format!("LLM リクエスト失敗 ({endpoint}): {}", format_reqwest_error(&e)))?;
 
     let status = resp.status();
     let body_text = resp
@@ -657,7 +681,7 @@ pub async fn fetch_models(
     let resp = req
         .send()
         .await
-        .map_err(|e| format!("モデル取得リクエスト失敗 ({endpoint}): {e}"))?;
+        .map_err(|e| format!("モデル取得リクエスト失敗 ({endpoint}): {}", format_reqwest_error(&e)))?;
 
     let status = resp.status();
     let body_text = resp
