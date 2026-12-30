@@ -2,8 +2,9 @@ use crate::config::{ensure_initialized, playbooks_dir};
 use crate::hosts::validate_alias;
 use crate::targets::split_frontmatter;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PlaybookFrontmatter {
@@ -26,6 +27,9 @@ pub struct PlaybookRecord {
     pub content: String,
     pub path: String,
     pub builtin: bool,
+    /// True when a built-in playbook has been customized via an override file in `playbooks/`.
+    #[serde(default)]
+    pub customized: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -230,20 +234,11 @@ description: CrashLoopBackOff・OOMKilled・Event 調査と安全なロールバ
     ),
 ];
 
-fn is_builtin_id(id: &str) -> bool {
-    BUILTIN_PLAYBOOKS.iter().any(|(bid, _)| *bid == id)
-}
-
-pub fn seed_builtin_playbooks() -> Result<(), String> {
-    ensure_initialized()?;
-    let dir = playbooks_dir()?;
-    for (id, content) in BUILTIN_PLAYBOOKS {
-        let path = dir.join(format!("{id}.md"));
-        if !path.exists() {
-            let _ = fs::write(&path, content);
-        }
-    }
-    Ok(())
+fn builtin_raw(id: &str) -> Option<&'static str> {
+    BUILTIN_PLAYBOOKS
+        .iter()
+        .find(|(bid, _)| *bid == id)
+        .map(|(_, content)| *content)
 }
 
 fn playbook_path(id: &str) -> Result<PathBuf, String> {
@@ -251,13 +246,18 @@ fn playbook_path(id: &str) -> Result<PathBuf, String> {
     Ok(playbooks_dir()?.join(format!("{id}.md")))
 }
 
-fn parse_playbook_file(id: &str, path: &PathBuf) -> Option<PlaybookRecord> {
-    let raw = fs::read_to_string(path).ok()?;
-    let (fm_yaml, body) = split_frontmatter(&raw);
+fn parse_playbook_raw(
+    id: &str,
+    raw: &str,
+    path: String,
+    builtin: bool,
+    customized: bool,
+) -> PlaybookRecord {
+    let (fm_yaml, body) = split_frontmatter(raw);
 
     if let Some(yaml) = fm_yaml {
         if let Ok(fm) = serde_yaml::from_str::<PlaybookFrontmatter>(&yaml) {
-            return Some(PlaybookRecord {
+            return PlaybookRecord {
                 id: id.to_string(),
                 title: if fm.title.trim().is_empty() {
                     id.to_string()
@@ -268,42 +268,92 @@ fn parse_playbook_file(id: &str, path: &PathBuf) -> Option<PlaybookRecord> {
                 description: fm.description,
                 readonly_prefixes: fm.readonly_prefixes,
                 content: body,
-                path: path.to_string_lossy().to_string(),
-                builtin: is_builtin_id(id),
-            });
+                path,
+                builtin,
+                customized,
+            };
         }
     }
 
-    Some(PlaybookRecord {
+    PlaybookRecord {
         id: id.to_string(),
         title: id.to_string(),
         drivers: Vec::new(),
         description: String::new(),
         readonly_prefixes: Vec::new(),
         content: body,
-        path: path.to_string_lossy().to_string(),
-        builtin: is_builtin_id(id),
-    })
+        path,
+        builtin,
+        customized,
+    }
 }
 
-pub fn list_playbooks() -> Result<Vec<PlaybookRecord>, String> {
-    seed_builtin_playbooks()?;
-    let dir = playbooks_dir()?;
-    let mut out = Vec::new();
-    if let Ok(entries) = fs::read_dir(&dir) {
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if path.extension().and_then(|e| e.to_str()) == Some("md") {
-                if let Some(stem) = path.file_stem().and_then(|s| s.to_str()) {
-                    if let Some(rec) = parse_playbook_file(stem, &path) {
-                        out.push(rec);
-                    }
-                }
+fn parse_playbook_file(id: &str, path: &Path) -> Option<PlaybookRecord> {
+    let raw = fs::read_to_string(path).ok()?;
+    let builtin_content = builtin_raw(id);
+    let is_builtin = builtin_content.is_some();
+    let customized = builtin_content.is_some_and(|b| raw.trim() != b.trim());
+    Some(parse_playbook_raw(
+        id,
+        &raw,
+        path.to_string_lossy().to_string(),
+        is_builtin,
+        customized,
+    ))
+}
+
+fn collect_playbook_files_inner(current: &Path, out: &mut Vec<(String, PathBuf)>) {
+    let Ok(entries) = fs::read_dir(current) else {
+        return;
+    };
+    let mut paths: Vec<PathBuf> = entries.flatten().map(|e| e.path()).collect();
+    paths.sort();
+
+    for path in paths {
+        let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        if name.starts_with('.') {
+            continue;
+        }
+        if path.is_dir() {
+            collect_playbook_files_inner(&path, out);
+        } else if path.extension().and_then(|e| e.to_str()) == Some("md") {
+            if let Some(stem) = path.file_stem().and_then(|s| s.to_str()) {
+                out.push((stem.to_string(), path));
             }
         }
     }
-    out.sort_by(|a, b| a.id.cmp(&b.id));
-    Ok(out)
+}
+
+/// Built-in playbooks are now served in-memory so shared Git repositories are never
+/// polluted with auto-generated files. Custom or edited playbooks live in `<workspace>/playbooks/`.
+pub fn list_playbooks() -> Result<Vec<PlaybookRecord>, String> {
+    ensure_initialized()?;
+
+    let mut map: BTreeMap<String, PlaybookRecord> = BTreeMap::new();
+
+    // 1. In-memory built-in playbooks as base layer
+    for (id, raw) in BUILTIN_PLAYBOOKS {
+        map.insert(
+            (*id).to_string(),
+            parse_playbook_raw(id, raw, "(builtin)".to_string(), true, false),
+        );
+    }
+
+    // 2. Overlay any workspace/custom playbooks on disk
+    let dir = playbooks_dir()?;
+    if dir.exists() {
+        let mut files = Vec::new();
+        collect_playbook_files_inner(&dir, &mut files);
+        for (stem, path) in files {
+            if let Some(rec) = parse_playbook_file(&stem, &path) {
+                map.insert(rec.id.clone(), rec);
+            }
+        }
+    }
+
+    Ok(map.into_values().collect())
 }
 
 pub fn load_playbooks_by_ids(ids: &[String]) -> Vec<PlaybookRecord> {
@@ -316,7 +366,7 @@ pub fn load_playbooks_by_ids(ids: &[String]) -> Vec<PlaybookRecord> {
 }
 
 pub fn save_playbook(input: SavePlaybookInput) -> Result<PlaybookRecord, String> {
-    seed_builtin_playbooks()?;
+    ensure_initialized()?;
     let id = input.id.trim().to_string();
     validate_alias(&id)?;
 
@@ -346,19 +396,37 @@ pub fn save_playbook(input: SavePlaybookInput) -> Result<PlaybookRecord, String>
     let body = input.content.trim();
     let doc = format!("---\n{yaml}---\n\n{body}\n");
 
-    let path = playbook_path(&id)?;
-    fs::write(&path, doc).map_err(|e| format!("Failed to write playbook {}: {e}", path.display()))?;
+    let dir = playbooks_dir()?;
+    fs::create_dir_all(&dir)
+        .map_err(|e| format!("Failed to create playbooks directory {}: {e}", dir.display()))?;
 
-    parse_playbook_file(&id, &path)
+    // Preserve nested path if this playbook already exists in a subdirectory
+    let mut target_path = playbook_path(&id)?;
+    let mut existing = Vec::new();
+    collect_playbook_files_inner(&dir, &mut existing);
+    if let Some((_, found_path)) = existing.into_iter().find(|(stem, _)| stem == &id) {
+        target_path = found_path;
+    }
+
+    fs::write(&target_path, doc)
+        .map_err(|e| format!("Failed to write playbook {}: {e}", target_path.display()))?;
+
+    parse_playbook_file(&id, &target_path)
         .ok_or_else(|| "Failed to read saved playbook".to_string())
 }
 
 pub fn delete_playbook(id: &str) -> Result<(), String> {
     validate_alias(id)?;
-    let path = playbook_path(id)?;
-    if path.exists() {
-        fs::remove_file(&path)
-            .map_err(|e| format!("Failed to delete playbook {}: {e}", path.display()))?;
+    let dir = playbooks_dir()?;
+    if dir.exists() {
+        let mut existing = Vec::new();
+        collect_playbook_files_inner(&dir, &mut existing);
+        for (stem, path) in existing {
+            if stem == id && path.exists() {
+                fs::remove_file(&path)
+                    .map_err(|e| format!("Failed to delete playbook {}: {e}", path.display()))?;
+            }
+        }
     }
     Ok(())
 }
@@ -377,5 +445,20 @@ mod tests {
             assert!(!fm.title.is_empty());
             assert!(!body.trim().is_empty());
         }
+    }
+
+    #[test]
+    fn detects_customized_builtin_playbook_file() {
+        let tmp = std::env::temp_dir().join(format!(
+            "kurosh_pb_test_{}.md",
+            std::process::id()
+        ));
+        let custom = "---\ntitle: Custom Cloud Run\ndrivers:\n  - gcloud\ndescription: team custom\n---\n\n## Custom\n";
+        fs::write(&tmp, custom).unwrap();
+        let rec = parse_playbook_file("gcp-cloudrun", &tmp).unwrap();
+        assert!(rec.builtin);
+        assert!(rec.customized);
+        assert_eq!(rec.title, "Custom Cloud Run");
+        let _ = fs::remove_file(&tmp);
     }
 }

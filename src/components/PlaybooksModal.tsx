@@ -1,16 +1,22 @@
 import { useEffect, useRef, useState } from "react";
-import { BookOpen, Plus, Save, Trash2, X } from "lucide-react";
+import { BookOpen, Plus, RotateCcw, Save, Trash2, X } from "lucide-react";
 import { api } from "../api";
 import { ALL_TARGET_KINDS, TARGET_KIND_META } from "../targetKinds";
-import type { PlaybookRecord } from "../types";
+import type { PlaybookRecord, WorkspaceStatus } from "../types";
 
 interface PlaybooksModalProps {
   open: boolean;
+  workspaceStatus?: WorkspaceStatus | null;
   onClose: () => void;
   onChanged?: () => void;
 }
 
-export function PlaybooksModal({ open, onClose, onChanged }: PlaybooksModalProps) {
+export function PlaybooksModal({
+  open,
+  workspaceStatus,
+  onClose,
+  onChanged,
+}: PlaybooksModalProps) {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const [playbooks, setPlaybooks] = useState<PlaybookRecord[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -189,7 +195,10 @@ export function PlaybooksModal({ open, onClose, onChanged }: PlaybooksModalProps
             Playbook マニュアル管理
           </h1>
           <div className="mono" style={{ fontSize: "11px", color: "var(--text-muted)" }}>
-            ~/.kurosh/playbooks/*.md — 各ターゲットへ複数選択してシステムプロンプトへ注入できます
+            {workspaceStatus?.playbooks_dir
+              ? `${workspaceStatus.playbooks_dir}/*.md`
+              : "~/.kurosh/playbooks/*.md"}{" "}
+            — ビルトインはアプリ内蔵、追加・カスタマイズ分のみ保存されます
           </div>
         </div>
         <button
@@ -223,8 +232,18 @@ export function PlaybooksModal({ open, onClose, onChanged }: PlaybooksModalProps
                 className={`audit-file-btn ${!creatingNew && selectedId === pb.id ? "active" : ""}`}
                 onClick={() => selectPlaybook(pb)}
               >
-                <span style={{ fontSize: "12.5px", fontWeight: 600 }}>
-                  {pb.title}
+                <span style={{ display: "flex", alignItems: "center", gap: "5px", fontSize: "12.5px", fontWeight: 600 }}>
+                  <span>{pb.title}</span>
+                  {pb.builtin && pb.customized && (
+                    <span className="badge badge-warn" style={{ fontSize: "9px", padding: "0 4px" }}>
+                      上書き
+                    </span>
+                  )}
+                  {!pb.builtin && (
+                    <span className="badge badge-human" style={{ fontSize: "9px", padding: "0 4px" }}>
+                      カスタム
+                    </span>
+                  )}
                 </span>
                 <span className="mono" style={{ fontSize: "10.5px", color: "var(--text-muted)" }}>
                   {pb.id} · {pb.drivers.join(", ") || "all"}
@@ -332,6 +351,17 @@ export function PlaybooksModal({ open, onClose, onChanged }: PlaybooksModalProps
                     disabled={saving}
                   >
                     <Trash2 size={13} /> 削除
+                  </button>
+                )}
+                {selectedPb && selectedPb.builtin && selectedPb.customized && (
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    onClick={() => void handleDelete()}
+                    disabled={saving}
+                    title="ワークスペース上のカスタム上書きファイルを削除してアプリ内蔵ビルトインに戻します"
+                  >
+                    <RotateCcw size={13} /> ビルトイン標準に戻す
                   </button>
                 )}
               </div>

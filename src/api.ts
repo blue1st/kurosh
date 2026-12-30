@@ -12,6 +12,7 @@ import type {
   KuroshConfig,
   LlmProvider,
   LlmTestResult,
+  LocalTargetOverride,
   MacosPrivacyPane,
   PlaybookRecord,
   ReportStyle,
@@ -27,6 +28,7 @@ import type {
   TargetRecord,
   UpdateCheckResult,
   WebFetchResult,
+  WorkspaceStatus,
 } from "./types";
 
 export const api = {
@@ -42,6 +44,16 @@ export const api = {
   getConfig: () => invoke<KuroshConfig>("get_config"),
   updateConfig: (newConfig: KuroshConfig) =>
     invoke<KuroshConfig>("update_config", { newConfig }),
+  getWorkspaceStatus: () => invoke<WorkspaceStatus>("get_workspace_status"),
+  inspectWorkspacePath: (path?: string | null) =>
+    invoke<WorkspaceStatus>("inspect_workspace_path", { path: path ?? null }),
+  initWorkspaceDirectory: (path: string, name?: string) =>
+    invoke<WorkspaceStatus>("init_workspace_directory", {
+      path,
+      name: name ?? null,
+    }),
+  pickWorkspaceDirectory: () =>
+    invoke<string | null>("pick_workspace_directory"),
   fetchLlmModels: (provider: LlmProvider, baseUrl: string, apiKey: string) =>
     invoke<string[]>("fetch_llm_models", { provider, baseUrl, apiKey }),
   testLlmConnection: (
@@ -60,6 +72,10 @@ export const api = {
   listTargets: () => invoke<TargetRecord[]>("list_targets"),
   getTarget: (targetId: string) => invoke<TargetRecord>("get_target", { targetId }),
   saveTarget: (input: SaveTargetInput) => invoke<TargetRecord>("save_target", { input }),
+  saveTargetOverride: (targetId: string, overrideInput: LocalTargetOverride) =>
+    invoke<TargetRecord>("save_target_override", { targetId, overrideInput }),
+  deleteTargetOverride: (targetId: string) =>
+    invoke<TargetRecord>("delete_target_override", { targetId }),
   deleteTarget: (targetId: string) => invoke<void>("delete_target", { targetId }),
 
   listPlaybooks: () => invoke<PlaybookRecord[]>("list_playbooks"),

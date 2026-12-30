@@ -1,15 +1,22 @@
-use crate::config::{ensure_initialized, hosts_dir, targets_dir};
+use crate::config::{
+    ensure_initialized, hosts_dir, is_shared_workspace, local_targets_dir, targets_dir,
+};
 use crate::hosts::validate_alias;
+use crate::overrides::{load_all_overrides, LocalTargetOverride};
 use crate::ssh_config;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 pub const DEFAULT_LOCAL_TARGET_ID: &str = "local";
 
-fn default_local_target(t_dir: &std::path::Path) -> TargetRecord {
+fn default_local_target(t_dir: &Path, is_local_only: bool) -> TargetRecord {
     let path = t_dir.join(format!("{DEFAULT_LOCAL_TARGET_ID}.md"));
+    let shared_access = TargetAccess {
+        working_dir: Some("~".to_string()),
+        ..Default::default()
+    };
     TargetRecord {
         id: DEFAULT_LOCAL_TARGET_ID.to_string(),
         kind: TargetKind::Local,
@@ -20,10 +27,13 @@ fn default_local_target(t_dir: &std::path::Path) -> TargetRecord {
         tags: Vec::new(),
         related: Vec::new(),
         playbooks: Vec::new(),
-        access: TargetAccess {
-            working_dir: Some("~".to_string()),
-            ..Default::default()
-        },
+        access: shared_access.clone(),
+        shared_access,
+        local_override: None,
+        has_local_override: false,
+        group: None,
+        relative_path: Some(format!("{DEFAULT_LOCAL_TARGET_ID}.md")),
+        is_local_only,
         lore_markdown: default_lore_template(DEFAULT_LOCAL_TARGET_ID, TargetKind::Local),
         path: path.to_string_lossy().to_string(),
         exists: false,
@@ -104,6 +114,8 @@ pub struct TargetAccess {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TargetFrontmatter {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
     pub kind: TargetKind,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub display_name: Option<String>,
@@ -135,7 +147,25 @@ pub struct TargetRecord {
     pub related: Vec<String>,
     #[serde(default)]
     pub playbooks: Vec<String>,
+    /// Effective resolved access (shared_access + local_override + ~/.ssh/config fallback).
     pub access: TargetAccess,
+    /// Raw team-shared access stored in the `.md` frontmatter (never polluted by local overrides).
+    #[serde(default)]
+    pub shared_access: TargetAccess,
+    /// Personal per-machine override loaded from `~/.kurosh/local-overrides.yaml`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub local_override: Option<LocalTargetOverride>,
+    #[serde(default)]
+    pub has_local_override: bool,
+    /// Optional relative subdirectory under `targets/` (e.g. `prod` or `billing/prod`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub relative_path: Option<String>,
+    /// True for machine-local targets (such as built-in `local`) stored in `~/.kurosh/targets`
+    /// even when a shared team workspace is configured.
+    #[serde(default)]
+    pub is_local_only: bool,
     pub lore_markdown: String,
     pub path: String,
     pub exists: bool,
@@ -158,6 +188,8 @@ pub struct SaveTargetInput {
     #[serde(default)]
     pub playbooks: Vec<String>,
     pub access: TargetAccess,
+    #[serde(default)]
+    pub group: Option<String>,
     pub lore_markdown: String,
 }
 
@@ -181,7 +213,7 @@ pub fn split_frontmatter(raw: &str) -> (Option<String>, String) {
 pub fn serialize_target_markdown(fm: &TargetFrontmatter, body: &str) -> Result<String, String> {
     let yaml =
         serde_yaml::to_string(fm).map_err(|e| format!("Failed to serialize frontmatter: {e}"))?;
-    let trimmed_body = body.trim_start_matches('\n');
+    let trimmed_body = body.trim_matches('\n');
     if trimmed_body.is_empty() {
         Ok(format!("---\n{yaml}---\n"))
     } else {
@@ -243,9 +275,90 @@ pub fn default_lore_template(id: &str, kind: TargetKind) -> String {
     }
 }
 
-fn target_file_path(id: &str) -> Result<PathBuf, String> {
-    validate_alias(id)?;
-    Ok(targets_dir()?.join(format!("{id}.md")))
+pub fn normalize_group_path(raw: Option<String>) -> Result<Option<String>, String> {
+    let Some(s) = raw else {
+        return Ok(None);
+    };
+    let trimmed = s.trim().trim_matches('/');
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+    let mut parts = Vec::new();
+    for seg in trimmed.split('/') {
+        let seg = seg.trim();
+        if seg.is_empty() {
+            continue;
+        }
+        validate_alias(seg).map_err(|_| format!("Invalid folder/group segment: {seg}"))?;
+        parts.push(seg.to_string());
+    }
+    if parts.is_empty() {
+        Ok(None)
+    } else {
+        Ok(Some(parts.join("/")))
+    }
+}
+
+fn derive_id_from_rel_parts(group: Option<&str>, stem: &str) -> String {
+    match group {
+        Some(g) if !g.is_empty() => format!("{}--{stem}", g.replace('/', "--")),
+        _ => stem.to_string(),
+    }
+}
+
+struct DiscoveredMarkdown {
+    path: PathBuf,
+    group: Option<String>,
+    relative_path: String,
+    stem: String,
+}
+
+fn collect_markdown_files_inner(
+    root: &Path,
+    current: &Path,
+    out: &mut Vec<DiscoveredMarkdown>,
+) {
+    let Ok(entries) = fs::read_dir(current) else {
+        return;
+    };
+    let mut paths: Vec<PathBuf> = entries.flatten().map(|e| e.path()).collect();
+    paths.sort();
+
+    for path in paths {
+        let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        if name.starts_with('.') {
+            continue;
+        }
+        if path.is_dir() {
+            collect_markdown_files_inner(root, &path, out);
+        } else if path.extension().and_then(|e| e.to_str()) == Some("md") {
+            let Some(stem) = path.file_stem().and_then(|s| s.to_str()).map(String::from) else {
+                continue;
+            };
+            let rel = path.strip_prefix(root).unwrap_or(&path);
+            let rel_str = rel.to_string_lossy().replace('\\', "/");
+            let group = rel
+                .parent()
+                .map(|p| p.to_string_lossy().replace('\\', "/"))
+                .filter(|s| !s.is_empty());
+            out.push(DiscoveredMarkdown {
+                path,
+                group,
+                relative_path: rel_str,
+                stem,
+            });
+        }
+    }
+}
+
+fn collect_markdown_files(root: &Path) -> Vec<DiscoveredMarkdown> {
+    let mut out = Vec::new();
+    if root.exists() {
+        collect_markdown_files_inner(root, root, &mut out);
+    }
+    out
 }
 
 fn clean_opt(s: Option<String>) -> Option<String> {
@@ -278,27 +391,48 @@ fn extract_markdown_role(md: &str) -> Option<String> {
     None
 }
 
-fn parse_target_file(id: &str, path: &PathBuf, is_legacy_host: bool) -> Option<TargetRecord> {
+fn parse_target_file(
+    default_id: &str,
+    path: &Path,
+    group: Option<String>,
+    relative_path: Option<String>,
+    is_legacy_host: bool,
+    is_local_only: bool,
+) -> Option<TargetRecord> {
     let raw = fs::read_to_string(path).ok()?;
     let (fm_yaml, body) = split_frontmatter(&raw);
 
     if let Some(yaml) = fm_yaml {
         if let Ok(fm) = serde_yaml::from_str::<TargetFrontmatter>(&yaml) {
-            let mut access = fm.access;
-            if fm.kind == TargetKind::Ssh && access.ssh_alias.is_none() {
-                access.ssh_alias = Some(id.to_string());
+            let resolved_id = fm
+                .id
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty() && validate_alias(s).is_ok())
+                .map(String::from)
+                .unwrap_or_else(|| default_id.to_string());
+
+            let mut shared_access = fm.access;
+            if fm.kind == TargetKind::Ssh && shared_access.ssh_alias.is_none() {
+                shared_access.ssh_alias = Some(resolved_id.clone());
             }
             return Some(TargetRecord {
-                id: id.to_string(),
+                id: resolved_id.clone(),
                 kind: fm.kind,
-                display_name: fm.display_name.unwrap_or_else(|| id.to_string()),
+                display_name: fm.display_name.unwrap_or(resolved_id),
                 env: fm.env,
                 role: fm.role.or_else(|| extract_markdown_role(&body)),
                 services: fm.services,
                 tags: fm.tags,
                 related: fm.related,
                 playbooks: fm.playbooks,
-                access,
+                access: shared_access.clone(),
+                shared_access,
+                local_override: None,
+                has_local_override: false,
+                group,
+                relative_path,
+                is_local_only,
                 lore_markdown: body,
                 path: path.to_string_lossy().to_string(),
                 exists: true,
@@ -309,13 +443,13 @@ fn parse_target_file(id: &str, path: &PathBuf, is_legacy_host: bool) -> Option<T
 
     // Legacy plain Markdown without frontmatter -> treat as SSH target
     let role = extract_markdown_role(&body);
-    let mut access = TargetAccess::default();
-    access.ssh_alias = Some(id.to_string());
+    let mut shared_access = TargetAccess::default();
+    shared_access.ssh_alias = Some(default_id.to_string());
 
     Some(TargetRecord {
-        id: id.to_string(),
+        id: default_id.to_string(),
         kind: TargetKind::Ssh,
-        display_name: id.to_string(),
+        display_name: default_id.to_string(),
         env: None,
         role,
         services: Vec::new(),
@@ -326,7 +460,13 @@ fn parse_target_file(id: &str, path: &PathBuf, is_legacy_host: bool) -> Option<T
         },
         related: Vec::new(),
         playbooks: Vec::new(),
-        access,
+        access: shared_access.clone(),
+        shared_access,
+        local_override: None,
+        has_local_override: false,
+        group,
+        relative_path,
+        is_local_only,
         lore_markdown: body,
         path: path.to_string_lossy().to_string(),
         exists: true,
@@ -334,8 +474,74 @@ fn parse_target_file(id: &str, path: &PathBuf, is_legacy_host: bool) -> Option<T
     })
 }
 
+fn apply_override_and_ssh_info(
+    rec: &mut TargetRecord,
+    overrides: &BTreeMap<String, LocalTargetOverride>,
+    ssh_map: &BTreeMap<String, ssh_config::HostSummary>,
+) {
+    let ov = overrides.get(&rec.id).cloned();
+    let mut effective = match &ov {
+        Some(o) => o.apply_to(&rec.shared_access),
+        None => rec.shared_access.clone(),
+    };
+
+    if rec.kind == TargetKind::Ssh {
+        let ssh_key = effective
+            .ssh_alias
+            .clone()
+            .unwrap_or_else(|| rec.id.clone());
+        if let Some(ssh_info) = ssh_map.get(&ssh_key) {
+            rec.in_ssh_config = true;
+            if effective.hostname.is_none() {
+                effective.hostname = ssh_info.hostname.clone();
+            }
+            if effective.user.is_none() {
+                effective.user = ssh_info.user.clone();
+            }
+            if effective.port.is_none() {
+                effective.port = ssh_info.port;
+            }
+            if effective.proxy_jump.is_none() {
+                effective.proxy_jump = ssh_info.proxy_jump.clone();
+            }
+        }
+    }
+
+    rec.access = effective;
+    rec.has_local_override = ov.is_some();
+    rec.local_override = ov;
+}
+
+fn find_existing_target_file(id: &str) -> Result<Option<(PathBuf, Option<String>)>, String> {
+    if id == DEFAULT_LOCAL_TARGET_ID && is_shared_workspace()? {
+        let p = local_targets_dir()?.join(format!("{DEFAULT_LOCAL_TARGET_ID}.md"));
+        return Ok(p.exists().then_some((p, None)));
+    }
+
+    let t_dir = targets_dir()?;
+    for item in collect_markdown_files(&t_dir) {
+        let derived = derive_id_from_rel_parts(item.group.as_deref(), &item.stem);
+        if let Some(rec) = parse_target_file(
+            &derived,
+            &item.path,
+            item.group.clone(),
+            Some(item.relative_path),
+            false,
+            false,
+        ) {
+            if rec.id == id {
+                return Ok(Some((item.path, item.group)));
+            }
+        }
+    }
+    Ok(None)
+}
+
 pub fn list_targets() -> Result<Vec<TargetRecord>, String> {
     ensure_initialized()?;
+
+    let shared_ws = is_shared_workspace()?;
+    let overrides = load_all_overrides();
 
     let ssh_entries = ssh_config::list_hosts().unwrap_or_default();
     let ssh_map: BTreeMap<String, ssh_config::HostSummary> = ssh_entries
@@ -346,110 +552,118 @@ pub fn list_targets() -> Result<Vec<TargetRecord>, String> {
 
     let mut map: BTreeMap<String, TargetRecord> = BTreeMap::new();
 
-    // 1. Load ~/.kurosh/targets/*.md
+    // 1. Load <workspace>/targets/**/*.md
     let t_dir = targets_dir()?;
-    if let Ok(entries) = fs::read_dir(&t_dir) {
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if path.extension().and_then(|e| e.to_str()) == Some("md") {
-                if let Some(stem) = path.file_stem().and_then(|s| s.to_str()) {
-                    if let Some(mut rec) = parse_target_file(stem, &path, false) {
-                        if rec.kind == TargetKind::Ssh {
-                            let ssh_key = rec
-                                .access
-                                .ssh_alias
-                                .clone()
-                                .unwrap_or_else(|| rec.id.clone());
-                            if let Some(ssh_info) = ssh_map.get(&ssh_key) {
-                                rec.in_ssh_config = true;
-                                if rec.access.hostname.is_none() {
-                                    rec.access.hostname = ssh_info.hostname.clone();
-                                }
-                                if rec.access.user.is_none() {
-                                    rec.access.user = ssh_info.user.clone();
-                                }
-                                if rec.access.port.is_none() {
-                                    rec.access.port = ssh_info.port;
-                                }
-                                if rec.access.proxy_jump.is_none() {
-                                    rec.access.proxy_jump = ssh_info.proxy_jump.clone();
-                                }
-                            }
+    for item in collect_markdown_files(&t_dir) {
+        let derived_id = derive_id_from_rel_parts(item.group.as_deref(), &item.stem);
+        if let Some(mut rec) = parse_target_file(
+            &derived_id,
+            &item.path,
+            item.group,
+            Some(item.relative_path),
+            false,
+            false,
+        ) {
+            apply_override_and_ssh_info(&mut rec, &overrides, &ssh_map);
+            map.insert(rec.id.clone(), rec);
+        }
+    }
+
+    // 2. When a shared team workspace is active, load local-only `local.md` from `~/.kurosh/targets/`
+    //    so personal Mac notes stay outside the shared Git repository.
+    if shared_ws && !map.contains_key(DEFAULT_LOCAL_TARGET_ID) {
+        let local_path = local_targets_dir()?.join(format!("{DEFAULT_LOCAL_TARGET_ID}.md"));
+        if local_path.exists() {
+            if let Some(mut rec) = parse_target_file(
+                DEFAULT_LOCAL_TARGET_ID,
+                &local_path,
+                None,
+                Some(format!("{DEFAULT_LOCAL_TARGET_ID}.md")),
+                false,
+                true,
+            ) {
+                apply_override_and_ssh_info(&mut rec, &overrides, &ssh_map);
+                map.insert(rec.id.clone(), rec);
+            }
+        }
+    }
+
+    // 3. Load legacy ~/.kurosh/hosts/*.md only in default single-dir mode
+    if !shared_ws {
+        let h_dir = hosts_dir()?;
+        if let Ok(entries) = fs::read_dir(&h_dir) {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if path.extension().and_then(|e| e.to_str()) == Some("md") {
+                    if let Some(stem) = path.file_stem().and_then(|s| s.to_str()) {
+                        if map.contains_key(stem) {
+                            continue;
                         }
-                        map.insert(rec.id.clone(), rec);
+                        if let Some(mut rec) = parse_target_file(
+                            stem,
+                            &path,
+                            None,
+                            Some(format!("{stem}.md")),
+                            true,
+                            false,
+                        ) {
+                            apply_override_and_ssh_info(&mut rec, &overrides, &ssh_map);
+                            map.insert(rec.id.clone(), rec);
+                        }
                     }
                 }
             }
         }
     }
 
-    // 2. Load legacy ~/.kurosh/hosts/*.md for any ID not yet in targets/
-    let h_dir = hosts_dir()?;
-    if let Ok(entries) = fs::read_dir(&h_dir) {
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if path.extension().and_then(|e| e.to_str()) == Some("md") {
-                if let Some(stem) = path.file_stem().and_then(|s| s.to_str()) {
-                    if map.contains_key(stem) {
-                        continue;
-                    }
-                    if let Some(mut rec) = parse_target_file(stem, &path, true) {
-                        if let Some(ssh_info) = ssh_map.get(stem) {
-                            rec.in_ssh_config = true;
-                            rec.access.hostname = ssh_info.hostname.clone();
-                            rec.access.user = ssh_info.user.clone();
-                            rec.access.port = ssh_info.port;
-                            rec.access.proxy_jump = ssh_info.proxy_jump.clone();
-                        }
-                        map.insert(rec.id.clone(), rec);
-                    }
-                }
-            }
-        }
-    }
-
-    // 3. Auto-discover remaining ~/.ssh/config entries
-    for (alias, ssh_info) in &ssh_map {
+    // 4. Auto-discover remaining ~/.ssh/config entries as unsaved local templates
+    for alias in ssh_map.keys() {
         if map.contains_key(alias) {
             continue;
         }
         let path = t_dir.join(format!("{alias}.md"));
-        map.insert(
-            alias.clone(),
-            TargetRecord {
-                id: alias.clone(),
-                kind: TargetKind::Ssh,
-                display_name: alias.clone(),
-                env: None,
-                role: None,
-                services: Vec::new(),
-                tags: Vec::new(),
-                related: Vec::new(),
-                playbooks: Vec::new(),
-                access: TargetAccess {
-                    ssh_alias: Some(alias.clone()),
-                    hostname: ssh_info.hostname.clone(),
-                    user: ssh_info.user.clone(),
-                    port: ssh_info.port,
-                    proxy_jump: ssh_info.proxy_jump.clone(),
-                    ..Default::default()
-                },
-                lore_markdown: default_lore_template(alias, TargetKind::Ssh),
-                path: path.to_string_lossy().to_string(),
-                exists: false,
-                in_ssh_config: true,
-            },
-        );
+        let shared_access = TargetAccess {
+            ssh_alias: Some(alias.clone()),
+            ..Default::default()
+        };
+        let mut rec = TargetRecord {
+            id: alias.clone(),
+            kind: TargetKind::Ssh,
+            display_name: alias.clone(),
+            env: None,
+            role: None,
+            services: Vec::new(),
+            tags: Vec::new(),
+            related: Vec::new(),
+            playbooks: Vec::new(),
+            access: shared_access.clone(),
+            shared_access,
+            local_override: None,
+            has_local_override: false,
+            group: None,
+            relative_path: Some(format!("{alias}.md")),
+            is_local_only: false,
+            lore_markdown: default_lore_template(alias, TargetKind::Ssh),
+            path: path.to_string_lossy().to_string(),
+            exists: false,
+            in_ssh_config: true,
+        };
+        apply_override_and_ssh_info(&mut rec, &overrides, &ssh_map);
+        map.insert(alias.clone(), rec);
     }
 
-    // 4. Built-in default Local Machine target (always available unless already defined)
+    // 5. Built-in default Local Machine target (always available unless already defined)
     if !map.values().any(|t| t.kind == TargetKind::Local)
         && !map.contains_key(DEFAULT_LOCAL_TARGET_ID)
     {
-        map.insert(
-            DEFAULT_LOCAL_TARGET_ID.to_string(),
-            default_local_target(&t_dir),
-        );
+        let local_dir = if shared_ws {
+            local_targets_dir()?
+        } else {
+            t_dir
+        };
+        let mut rec = default_local_target(&local_dir, shared_ws);
+        apply_override_and_ssh_info(&mut rec, &overrides, &ssh_map);
+        map.insert(DEFAULT_LOCAL_TARGET_ID.to_string(), rec);
     }
 
     let mut list: Vec<TargetRecord> = map.into_values().collect();
@@ -457,7 +671,12 @@ pub fn list_targets() -> Result<Vec<TargetRecord>, String> {
         (a.kind != TargetKind::Local)
             .cmp(&(b.kind != TargetKind::Local))
             .then_with(|| b.exists.cmp(&a.exists))
-            .then_with(|| a.display_name.to_lowercase().cmp(&b.display_name.to_lowercase()))
+            .then_with(|| a.group.cmp(&b.group))
+            .then_with(|| {
+                a.display_name
+                    .to_lowercase()
+                    .cmp(&b.display_name.to_lowercase())
+            })
     });
     Ok(list)
 }
@@ -469,7 +688,11 @@ pub fn get_target(id: &str) -> Result<TargetRecord, String> {
         return Ok(found);
     }
 
-    let path = target_file_path(id)?;
+    let path = targets_dir()?.join(format!("{id}.md"));
+    let shared_access = TargetAccess {
+        ssh_alias: Some(id.to_string()),
+        ..Default::default()
+    };
     Ok(TargetRecord {
         id: id.to_string(),
         kind: TargetKind::Ssh,
@@ -480,10 +703,13 @@ pub fn get_target(id: &str) -> Result<TargetRecord, String> {
         tags: Vec::new(),
         related: Vec::new(),
         playbooks: Vec::new(),
-        access: TargetAccess {
-            ssh_alias: Some(id.to_string()),
-            ..Default::default()
-        },
+        access: shared_access.clone(),
+        shared_access,
+        local_override: None,
+        has_local_override: false,
+        group: None,
+        relative_path: Some(format!("{id}.md")),
+        is_local_only: false,
         lore_markdown: default_lore_template(id, TargetKind::Ssh),
         path: path.to_string_lossy().to_string(),
         exists: false,
@@ -522,7 +748,90 @@ pub fn save_target(input: SaveTargetInput) -> Result<TargetRecord, String> {
         access.ssh_alias = Some(id.clone());
     }
 
+    let shared_ws = is_shared_workspace()?;
+    let is_builtin_local = id == DEFAULT_LOCAL_TARGET_ID && shared_ws;
+
+    let (target_path, resolved_group, file_stem) = if is_builtin_local {
+        let dir = local_targets_dir()?;
+        fs::create_dir_all(&dir)
+            .map_err(|e| format!("Failed to create {}: {e}", dir.display()))?;
+        (
+            dir.join(format!("{DEFAULT_LOCAL_TARGET_ID}.md")),
+            None,
+            DEFAULT_LOCAL_TARGET_ID.to_string(),
+        )
+    } else {
+        let requested_group = normalize_group_path(input.group)?;
+        let existing = find_existing_target_file(&id)?;
+        match (existing, requested_group) {
+            // Existing target without group change: preserve exact file path!
+            (Some((old_path, old_group)), None) => {
+                let stem = old_path
+                    .file_stem()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or(&id)
+                    .to_string();
+                (old_path, old_group, stem)
+            }
+            (Some((old_path, old_group)), Some(new_group)) if old_group.as_deref() == Some(new_group.as_str()) => {
+                let stem = old_path
+                    .file_stem()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or(&id)
+                    .to_string();
+                (old_path, old_group, stem)
+            }
+            // Existing target moved to a new group
+            (Some((old_path, _)), Some(new_group)) => {
+                let t_dir = targets_dir()?;
+                let group_prefix = format!("{}--", new_group.replace('/', "--"));
+                let stem = id
+                    .strip_prefix(&group_prefix)
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or(&id)
+                    .to_string();
+                let new_dir = t_dir.join(&new_group);
+                fs::create_dir_all(&new_dir)
+                    .map_err(|e| format!("Failed to create {}: {e}", new_dir.display()))?;
+                let new_path = new_dir.join(format!("{stem}.md"));
+                if old_path != new_path && old_path.exists() {
+                    let _ = fs::remove_file(&old_path);
+                }
+                (new_path, Some(new_group), stem)
+            }
+            // Brand new target in a group
+            (None, Some(new_group)) => {
+                let t_dir = targets_dir()?;
+                let group_prefix = format!("{}--", new_group.replace('/', "--"));
+                let stem = id
+                    .strip_prefix(&group_prefix)
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or(&id)
+                    .to_string();
+                let new_dir = t_dir.join(&new_group);
+                fs::create_dir_all(&new_dir)
+                    .map_err(|e| format!("Failed to create {}: {e}", new_dir.display()))?;
+                (new_dir.join(format!("{stem}.md")), Some(new_group), stem)
+            }
+            // Brand new flat target
+            (None, None) => {
+                let t_dir = targets_dir()?;
+                fs::create_dir_all(&t_dir)
+                    .map_err(|e| format!("Failed to create {}: {e}", t_dir.display()))?;
+                (t_dir.join(format!("{id}.md")), None, id.clone())
+            }
+        }
+    };
+
+    let derived = derive_id_from_rel_parts(resolved_group.as_deref(), &file_stem);
+    let frontmatter_id = if derived != id {
+        Some(id.clone())
+    } else {
+        None
+    };
+
     let fm = TargetFrontmatter {
+        id: frontmatter_id,
         kind: input.kind,
         display_name: clean_opt(input.display_name),
         env: clean_opt(input.env),
@@ -541,24 +850,34 @@ pub fn save_target(input: SaveTargetInput) -> Result<TargetRecord, String> {
     };
 
     let serialized = serialize_target_markdown(&fm, &body)?;
-    let path = target_file_path(&id)?;
-    fs::write(&path, serialized)
-        .map_err(|e| format!("Failed to write target {}: {e}", path.display()))?;
+    fs::write(&target_path, serialized)
+        .map_err(|e| format!("Failed to write target {}: {e}", target_path.display()))?;
 
     get_target(&id)
 }
 
 pub fn delete_target(id: &str) -> Result<(), String> {
     validate_alias(id)?;
-    let path = target_file_path(id)?;
-    if path.exists() {
-        fs::remove_file(&path)
-            .map_err(|e| format!("Failed to remove {}: {e}", path.display()))?;
+    if let Some((path, _)) = find_existing_target_file(id)? {
+        if path.exists() {
+            fs::remove_file(&path)
+                .map_err(|e| format!("Failed to remove {}: {e}", path.display()))?;
+        }
     }
-    let legacy = hosts_dir()?.join(format!("{id}.md"));
-    if legacy.exists() {
-        fs::remove_file(&legacy)
-            .map_err(|e| format!("Failed to remove {}: {e}", legacy.display()))?;
+    let flat = targets_dir()?.join(format!("{id}.md"));
+    if flat.exists() {
+        fs::remove_file(&flat)
+            .map_err(|e| format!("Failed to remove {}: {e}", flat.display()))?;
+    }
+    if !is_shared_workspace()? {
+        let legacy = hosts_dir()?.join(format!("{id}.md"));
+        if legacy.exists() {
+            fs::remove_file(&legacy)
+                .map_err(|e| format!("Failed to remove {}: {e}", legacy.display()))?;
+        }
+    }
+    if id != DEFAULT_LOCAL_TARGET_ID {
+        let _ = crate::overrides::delete_target_override(id);
     }
     Ok(())
 }
@@ -570,6 +889,7 @@ mod tests {
     #[test]
     fn roundtrips_target_frontmatter_and_markdown_body() {
         let fm = TargetFrontmatter {
+            id: None,
             kind: TargetKind::Gcloud,
             display_name: Some("Checkout API".to_string()),
             env: Some("prod".to_string()),
@@ -587,6 +907,7 @@ mod tests {
         };
         let body = "# Checkout API\n- Warning: min-instances >= 1";
         let doc = serialize_target_markdown(&fm, body).unwrap();
+        assert!(!doc.contains("\nid:"));
         let (yaml, parsed_body) = split_frontmatter(&doc);
         assert!(yaml.is_some());
         let parsed_fm: TargetFrontmatter = serde_yaml::from_str(&yaml.unwrap()).unwrap();
@@ -594,5 +915,72 @@ mod tests {
         assert_eq!(parsed_fm.playbooks, vec!["gcp-cloudrun"]);
         assert_eq!(parsed_fm.access.gcp_project.as_deref(), Some("my-prod"));
         assert!(parsed_body.contains("min-instances >= 1"));
+    }
+
+    #[test]
+    fn derives_nested_ids_and_validates_group_paths() {
+        assert_eq!(derive_id_from_rel_parts(None, "web-01"), "web-01");
+        assert_eq!(
+            derive_id_from_rel_parts(Some("prod"), "checkout-api"),
+            "prod--checkout-api"
+        );
+        assert_eq!(
+            derive_id_from_rel_parts(Some("billing/prod"), "api"),
+            "billing--prod--api"
+        );
+        assert_eq!(
+            normalize_group_path(Some(" /prod/billing/ ".to_string())).unwrap(),
+            Some("prod/billing".to_string())
+        );
+        assert!(normalize_group_path(Some("../escape".to_string())).is_err());
+    }
+
+    #[test]
+    fn personal_override_does_not_pollute_shared_access() {
+        let mut rec = TargetRecord {
+            id: "prod--billing-ecs".to_string(),
+            kind: TargetKind::Aws,
+            display_name: "Billing ECS".to_string(),
+            env: Some("prod".to_string()),
+            role: None,
+            services: Vec::new(),
+            tags: Vec::new(),
+            related: Vec::new(),
+            playbooks: Vec::new(),
+            access: TargetAccess {
+                aws_profile: Some("team-prod".to_string()),
+                aws_region: Some("ap-northeast-1".to_string()),
+                ..Default::default()
+            },
+            shared_access: TargetAccess {
+                aws_profile: Some("team-prod".to_string()),
+                aws_region: Some("ap-northeast-1".to_string()),
+                ..Default::default()
+            },
+            local_override: None,
+            has_local_override: false,
+            group: Some("prod".to_string()),
+            relative_path: Some("prod/billing-ecs.md".to_string()),
+            is_local_only: false,
+            lore_markdown: String::new(),
+            path: "/tmp/prod/billing-ecs.md".to_string(),
+            exists: true,
+            in_ssh_config: false,
+        };
+
+        let mut overrides = BTreeMap::new();
+        overrides.insert(
+            "prod--billing-ecs".to_string(),
+            LocalTargetOverride {
+                aws_profile: Some("my-personal-sso".to_string()),
+                ..Default::default()
+            },
+        );
+        let ssh_map = BTreeMap::new();
+        apply_override_and_ssh_info(&mut rec, &overrides, &ssh_map);
+
+        assert!(rec.has_local_override);
+        assert_eq!(rec.access.aws_profile.as_deref(), Some("my-personal-sso"));
+        assert_eq!(rec.shared_access.aws_profile.as_deref(), Some("team-prod"));
     }
 }

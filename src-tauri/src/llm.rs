@@ -781,8 +781,9 @@ pub fn build_system_prompt(target: &TargetRecord, cfg: &KuroshConfig) -> String 
                 target.access.port.map(|p| p.to_string()).unwrap_or_else(|| "22".to_string()),
                 target.access.proxy_jump.as_deref().unwrap_or("(none)")
             );
-            let whitelist_preview = cfg.safety.readonly_whitelist.join(", ");
-            let sudo_note = if cfg.safety.allow_sudo_readonly {
+            let eff_safety = crate::workspace::effective_safety_config(&cfg.safety);
+            let whitelist_preview = eff_safety.readonly_whitelist.join(", ");
+            let sudo_note = if eff_safety.allow_sudo_readonly {
                 "sudo is permitted for whitelisted read-only commands."
             } else {
                 "Any command using `sudo` is treated as `write` and requires explicit human approval."
@@ -802,8 +803,9 @@ pub fn build_system_prompt(target: &TargetRecord, cfg: &KuroshConfig) -> String 
             let meta = format!(
                 "- Target Kind: Local Machine (Workstation)\n- Working Directory: `{cwd}`"
             );
-            let whitelist_preview = cfg.safety.readonly_whitelist.join(", ");
-            let sudo_note = if cfg.safety.allow_sudo_readonly {
+            let eff_safety = crate::workspace::effective_safety_config(&cfg.safety);
+            let whitelist_preview = eff_safety.readonly_whitelist.join(", ");
+            let sudo_note = if eff_safety.allow_sudo_readonly {
                 "sudo is permitted for whitelisted read-only commands."
             } else {
                 "Any command using `sudo` is treated as `write` and requires explicit human approval."
@@ -1190,9 +1192,10 @@ pub fn parse_plan_response(
             let mut commands = Vec::with_capacity(raw_plan.commands.len());
             let mut any_write = raw_plan.risk_level == RiskLevel::Write;
 
+            let eff_safety = crate::workspace::effective_safety_config(&cfg.safety);
             for cmd in raw_plan.commands {
                 let normalized_cmd = unwrap_redundant_self_ssh(target, &cmd.command);
-                let safety = assess_target_command(target, &normalized_cmd, cmd.risk_level, &cfg.safety);
+                let safety = assess_target_command(target, &normalized_cmd, cmd.risk_level, &eff_safety);
                 if safety.effective_risk == RiskLevel::Write {
                     any_write = true;
                 }
@@ -1315,6 +1318,15 @@ mod tests {
                 ssh_alias: Some("web-prod-01".into()),
                 ..Default::default()
             },
+            shared_access: TargetAccess {
+                ssh_alias: Some("web-prod-01".into()),
+                ..Default::default()
+            },
+            local_override: None,
+            has_local_override: false,
+            group: None,
+            relative_path: Some("web-prod-01.md".into()),
+            is_local_only: false,
             lore_markdown: String::new(),
             path: "~/.kurosh/targets/web-prod-01.md".into(),
             exists: true,

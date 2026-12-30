@@ -5,6 +5,7 @@ mod hosts;
 mod llm;
 mod log_filter;
 mod onboarding;
+mod overrides;
 mod playbooks;
 mod report;
 mod runbook;
@@ -16,11 +17,13 @@ mod ssh_exec;
 mod targets;
 mod updater;
 mod web_fetch;
+mod workspace;
 
 use config::{KuroshConfig, LlmProvider};
 use discovery::{CloudRunServiceInfo, KubeContextInfo};
 use llm::{AgentPlan, ChatMessage, LlmTestResult};
 use onboarding::EnvironmentReadiness;
+use overrides::LocalTargetOverride;
 use playbooks::{PlaybookRecord, SavePlaybookInput};
 use report::SessionReport;
 use runbook::RunbookProposal;
@@ -33,6 +36,7 @@ use ssh_exec::{ConnectionTestResult, SshExecutionResult};
 use targets::{SaveTargetInput, TargetRecord};
 use updater::UpdateCheckResult;
 use web_fetch::WebFetchResult;
+use workspace::WorkspaceStatus;
 
 #[derive(Debug, Serialize)]
 struct AppInfo {
@@ -124,6 +128,44 @@ fn save_target(input: SaveTargetInput) -> Result<TargetRecord, String> {
 }
 
 #[tauri::command]
+fn get_workspace_status() -> Result<WorkspaceStatus, String> {
+    workspace::get_workspace_status()
+}
+
+#[tauri::command]
+fn inspect_workspace_path(path: Option<String>) -> Result<WorkspaceStatus, String> {
+    workspace::inspect_workspace_path(path.as_deref())
+}
+
+#[tauri::command]
+fn init_workspace_directory(
+    path: String,
+    name: Option<String>,
+) -> Result<WorkspaceStatus, String> {
+    workspace::init_workspace_directory(&path, name.as_deref())
+}
+
+#[tauri::command]
+fn pick_workspace_directory() -> Result<Option<String>, String> {
+    workspace::pick_workspace_directory()
+}
+
+#[tauri::command]
+fn save_target_override(
+    target_id: String,
+    override_input: LocalTargetOverride,
+) -> Result<TargetRecord, String> {
+    overrides::save_target_override(&target_id, override_input)?;
+    targets::get_target(&target_id)
+}
+
+#[tauri::command]
+fn delete_target_override(target_id: String) -> Result<TargetRecord, String> {
+    overrides::delete_target_override(&target_id)?;
+    targets::get_target(&target_id)
+}
+
+#[tauri::command]
 fn delete_target(target_id: String) -> Result<(), String> {
     targets::delete_target(&target_id)
 }
@@ -176,7 +218,8 @@ fn check_command_safety(
 ) -> Result<SafetyAssessment, String> {
     let cfg = config::load_config()?;
     let target = targets::get_target(&target_id)?;
-    Ok(assess_target_command(&target, &command, llm_risk, &cfg.safety))
+    let eff_safety = workspace::effective_safety_config(&cfg.safety);
+    Ok(assess_target_command(&target, &command, llm_risk, &eff_safety))
 }
 
 #[tauri::command]
@@ -297,7 +340,8 @@ async fn execute_target_command(
     let target = targets::get_target(&target_id)?;
 
     // Defense-in-depth: never allow auto_readonly execution unless Rust safety guard verifies ReadOnly
-    let safety = assess_target_command(&target, &command, RiskLevel::ReadOnly, &cfg.safety);
+    let eff_safety = workspace::effective_safety_config(&cfg.safety);
+    let safety = assess_target_command(&target, &command, RiskLevel::ReadOnly, &eff_safety);
     if approval_mode == "auto_readonly" && safety.effective_risk != RiskLevel::ReadOnly {
         return Err(format!(
             "Safety guard blocked auto-execution: {}",
@@ -388,7 +432,8 @@ async fn execute_human_command(
 
     let cfg = config::load_config()?;
     let target = targets::get_target(&target_id)?;
-    let safety = assess_target_command(&target, trimmed, RiskLevel::ReadOnly, &cfg.safety);
+    let eff_safety = workspace::effective_safety_config(&cfg.safety);
+    let safety = assess_target_command(&target, trimmed, RiskLevel::ReadOnly, &eff_safety);
 
     // sudo_password is used strictly in-memory for one-time stdin piping and never logged
     let used_sudo_password = sudo_password.as_deref().is_some_and(|p| !p.is_empty());
@@ -493,7 +538,8 @@ fn apply_runbook_update(
         tags: existing.tags,
         related: existing.related,
         playbooks: existing.playbooks,
-        access: existing.access,
+        access: existing.shared_access,
+        group: existing.group,
         lore_markdown,
     })
 }
@@ -573,7 +619,6 @@ fn record_skipped_command(
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let _ = config::ensure_initialized();
-    let _ = playbooks::seed_builtin_playbooks();
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .invoke_handler(tauri::generate_handler![
@@ -584,11 +629,17 @@ pub fn run() {
             open_macos_privacy_pane,
             get_config,
             update_config,
+            get_workspace_status,
+            inspect_workspace_path,
+            init_workspace_directory,
+            pick_workspace_directory,
             fetch_llm_models,
             test_llm_connection,
             list_targets,
             get_target,
             save_target,
+            save_target_override,
+            delete_target_override,
             delete_target,
             list_playbooks,
             save_playbook,

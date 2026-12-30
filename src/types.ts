@@ -102,6 +102,27 @@ export interface PrivacyConfig {
   mask_emails: boolean;
 }
 
+export interface WorkspaceConfig {
+  path?: string | null;
+}
+
+export interface WorkspaceStatus {
+  configured_path: string | null;
+  resolved_path: string;
+  is_shared_workspace: boolean;
+  workspace_name: string | null;
+  exists: boolean;
+  is_git_repo: boolean;
+  git_branch: string | null;
+  git_dirty_count: number;
+  git_dirty_files: string[];
+  targets_dir: string;
+  playbooks_dir: string;
+  overrides_path: string;
+  manifest_path: string;
+  extra_readonly_count: number;
+}
+
 export interface KuroshConfig {
   llm: LlmConfig;
   ssh: SshConfig;
@@ -109,6 +130,7 @@ export interface KuroshConfig {
   web: WebFetchConfig;
   privacy?: PrivacyConfig;
   updates?: UpdateConfig;
+  workspace?: WorkspaceConfig;
   onboarding_completed?: boolean;
 }
 
@@ -147,6 +169,18 @@ export interface TargetAccess {
   dataflow_job_prefix?: string | null;
 }
 
+export interface LocalTargetOverride {
+  ssh_alias?: string | null;
+  hostname?: string | null;
+  user?: string | null;
+  port?: number | null;
+  proxy_jump?: string | null;
+  kube_context?: string | null;
+  aws_profile?: string | null;
+  working_dir?: string | null;
+  cli_binary?: string | null;
+}
+
 export interface PlaybookRecord {
   id: string;
   title: string;
@@ -156,6 +190,7 @@ export interface PlaybookRecord {
   content: string;
   path: string;
   builtin: boolean;
+  customized?: boolean;
 }
 
 export interface SavePlaybookInput {
@@ -177,7 +212,18 @@ export interface TargetRecord {
   tags: string[];
   related: string[];
   playbooks: string[];
+  /** Effective access (shared_access + local_override + ~/.ssh/config fallback) */
   access: TargetAccess;
+  /** Raw team-shared access stored in the .md frontmatter */
+  shared_access: TargetAccess;
+  /** Personal machine-local overrides stored in ~/.kurosh/local-overrides.yaml */
+  local_override?: LocalTargetOverride | null;
+  has_local_override?: boolean;
+  /** Optional relative subfolder under targets/ (e.g. "prod") */
+  group?: string | null;
+  relative_path?: string | null;
+  /** True when stored locally under ~/.kurosh/targets even if a shared workspace is active */
+  is_local_only?: boolean;
   lore_markdown: string;
   path: string;
   exists: boolean;
@@ -195,6 +241,7 @@ export interface SaveTargetInput {
   related: string[];
   playbooks: string[];
   access: TargetAccess;
+  group?: string | null;
   lore_markdown: string;
 }
 

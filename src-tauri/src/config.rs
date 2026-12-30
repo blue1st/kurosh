@@ -2,6 +2,15 @@ use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::PathBuf;
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct WorkspaceConfig {
+    /// Optional path to a shared (typically Git-managed) directory containing
+    /// `targets/` and `playbooks/` (e.g. `~/src/team-ops`).
+    /// When omitted or empty, defaults to `~/.kurosh` (single-directory local mode).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct KuroshConfig {
     #[serde(default)]
@@ -16,6 +25,8 @@ pub struct KuroshConfig {
     pub privacy: PrivacyConfig,
     #[serde(default)]
     pub updates: UpdateConfig,
+    #[serde(default)]
+    pub workspace: WorkspaceConfig,
     /// Defaults to `true` when deserializing existing configs created before onboarding existed.
     /// Fresh installations initialized via `KuroshConfig::default()` start with `false`.
     #[serde(default = "default_true")]
@@ -386,27 +397,81 @@ impl Default for KuroshConfig {
             web: WebFetchConfig::default(),
             privacy: PrivacyConfig::default(),
             updates: UpdateConfig::default(),
+            workspace: WorkspaceConfig::default(),
             onboarding_completed: false,
         }
     }
 }
 
+pub fn expand_user_path(raw: &str) -> PathBuf {
+    let trimmed = raw.trim();
+    if trimmed == "~" {
+        if let Some(home) = dirs::home_dir() {
+            return home;
+        }
+    }
+    if let Some(rest) = trimmed.strip_prefix("~/") {
+        if let Some(home) = dirs::home_dir() {
+            return home.join(rest);
+        }
+    }
+    PathBuf::from(trimmed)
+}
+
 pub fn kurosh_dir() -> Result<PathBuf, String> {
     if let Ok(custom) = std::env::var("KUROSH_HOME") {
         if !custom.trim().is_empty() {
-            return Ok(PathBuf::from(custom));
+            return Ok(expand_user_path(&custom));
         }
     }
     let home = dirs::home_dir().ok_or_else(|| "Could not resolve home directory".to_string())?;
     Ok(home.join(".kurosh"))
 }
 
+pub fn configured_workspace_path() -> Option<String> {
+    if let Ok(env_ws) = std::env::var("KUROSH_WORKSPACE") {
+        let trimmed = env_ws.trim();
+        if !trimmed.is_empty() {
+            return Some(trimmed.to_string());
+        }
+    }
+    let path = config_path().ok()?;
+    let raw = fs::read_to_string(&path).ok()?;
+    let cfg: KuroshConfig = serde_yaml::from_str(&raw).ok()?;
+    cfg.workspace
+        .path
+        .map(|p| p.trim().to_string())
+        .filter(|p| !p.is_empty())
+}
+
+pub fn workspace_dir() -> Result<PathBuf, String> {
+    if let Some(custom) = configured_workspace_path() {
+        return Ok(expand_user_path(&custom));
+    }
+    kurosh_dir()
+}
+
+pub fn is_shared_workspace() -> Result<bool, String> {
+    let home = kurosh_dir()?;
+    let ws = workspace_dir()?;
+    if home == ws {
+        return Ok(false);
+    }
+    let canon_home = fs::canonicalize(&home).unwrap_or(home);
+    let canon_ws = fs::canonicalize(&ws).unwrap_or(ws);
+    Ok(canon_home != canon_ws)
+}
+
 pub fn hosts_dir() -> Result<PathBuf, String> {
     Ok(kurosh_dir()?.join("hosts"))
 }
 
-pub fn targets_dir() -> Result<PathBuf, String> {
+pub fn local_targets_dir() -> Result<PathBuf, String> {
     Ok(kurosh_dir()?.join("targets"))
+}
+
+pub fn targets_dir() -> Result<PathBuf, String> {
+    Ok(workspace_dir()?.join("targets"))
 }
 
 pub fn sessions_dir() -> Result<PathBuf, String> {
@@ -418,7 +483,11 @@ pub fn reports_dir() -> Result<PathBuf, String> {
 }
 
 pub fn playbooks_dir() -> Result<PathBuf, String> {
-    Ok(kurosh_dir()?.join("playbooks"))
+    Ok(workspace_dir()?.join("playbooks"))
+}
+
+pub fn local_overrides_path() -> Result<PathBuf, String> {
+    Ok(kurosh_dir()?.join("local-overrides.yaml"))
 }
 
 pub fn config_path() -> Result<PathBuf, String> {

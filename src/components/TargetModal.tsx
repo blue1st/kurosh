@@ -5,6 +5,7 @@ import {
   RefreshCw,
   Save,
   Trash2,
+  UserCog,
   X,
 } from "lucide-react";
 import { api } from "../api";
@@ -13,17 +14,27 @@ import type {
   CloudRunServiceInfo,
   HostSummary,
   KubeContextInfo,
+  LocalTargetOverride,
   PlaybookRecord,
   SaveTargetInput,
   TargetAccess,
   TargetKind,
   TargetRecord,
+  WorkspaceStatus,
 } from "../types";
+import {
+  isOverrideEmpty,
+  kindSupportsPersonalOverride,
+  LocalOverrideFields,
+  normalizeOverrideDraft,
+  overridesEqual,
+} from "./LocalOverrideFields";
 
 interface TargetModalProps {
   open: boolean;
   editingTarget: TargetRecord | null;
   allTargets: TargetRecord[];
+  workspaceStatus?: WorkspaceStatus | null;
   onClose: () => void;
   onSaved: (saved: TargetRecord) => Promise<void>;
   onDeleted?: (targetId: string) => Promise<void>;
@@ -51,6 +62,7 @@ export function TargetModal({
   open,
   editingTarget,
   allTargets,
+  workspaceStatus,
   onClose,
   onSaved,
   onDeleted,
@@ -60,6 +72,7 @@ export function TargetModal({
 
   const [kind, setKind] = useState<TargetKind>("ssh");
   const [id, setId] = useState("");
+  const [group, setGroup] = useState("");
   const [displayName, setDisplayName] = useState("");
   const [env, setEnv] = useState("prod");
   const [role, setRole] = useState("");
@@ -69,6 +82,7 @@ export function TargetModal({
   const [selectedPlaybooks, setSelectedPlaybooks] = useState<string[]>([]);
   const [availablePlaybooks, setAvailablePlaybooks] = useState<PlaybookRecord[]>([]);
   const [access, setAccess] = useState<TargetAccess>({});
+  const [localOverride, setLocalOverride] = useState<LocalTargetOverride>({});
   const [lore, setLore] = useState(DEFAULT_LORE.ssh);
 
   const [sshHosts, setSshHosts] = useState<HostSummary[]>([]);
@@ -87,6 +101,7 @@ export function TargetModal({
     if (editingTarget) {
       setKind(editingTarget.kind);
       setId(editingTarget.id);
+      setGroup(editingTarget.group ?? "");
       setDisplayName(editingTarget.display_name);
       setEnv(editingTarget.env ?? "");
       setRole(editingTarget.role ?? "");
@@ -94,11 +109,14 @@ export function TargetModal({
       setTagsText(editingTarget.tags.join(", "));
       setRelatedText(editingTarget.related.join(", "));
       setSelectedPlaybooks(editingTarget.playbooks ?? []);
-      setAccess(editingTarget.access ?? {});
+      // Edit raw team-shared access so personal overrides & ~/.ssh/config fallbacks never pollute .md
+      setAccess(editingTarget.shared_access ?? editingTarget.access ?? {});
+      setLocalOverride(editingTarget.local_override ?? {});
       setLore(editingTarget.lore_markdown);
     } else {
       setKind("ssh");
       setId("");
+      setGroup("");
       setDisplayName("");
       setEnv("prod");
       setRole("");
@@ -107,6 +125,7 @@ export function TargetModal({
       setRelatedText("");
       setSelectedPlaybooks([]);
       setAccess({});
+      setLocalOverride({});
       setLore(DEFAULT_LORE.ssh);
     }
 
@@ -199,20 +218,63 @@ export function TargetModal({
     setSaving(true);
     setError(null);
     try {
-      const input: SaveTargetInput = {
-        id: cleanId,
-        kind,
-        display_name: displayName.trim() || cleanId,
-        env: env.trim() || null,
-        role: role.trim() || null,
-        services: splitCsv(servicesText),
-        tags: splitCsv(tagsText),
-        related: splitCsv(relatedText),
-        playbooks: selectedPlaybooks,
-        access,
-        lore_markdown: lore,
-      };
-      const saved = await api.saveTarget(input);
+      const cleanGroup = group.trim().replace(/^\/+|\/+$/g, "") || null;
+      const nextServices = splitCsv(servicesText);
+      const nextTags = splitCsv(tagsText);
+      const nextRelated = splitCsv(relatedText);
+      const nextDisplayName = displayName.trim() || cleanId;
+      const nextEnv = env.trim() || null;
+      const nextRole = role.trim() || null;
+
+      const sharedUnchanged =
+        Boolean(editingTarget?.exists) &&
+        editingTarget !== null &&
+        editingTarget.kind === kind &&
+        (editingTarget.group ?? null) === cleanGroup &&
+        editingTarget.display_name === nextDisplayName &&
+        (editingTarget.env ?? null) === nextEnv &&
+        (editingTarget.role ?? null) === nextRole &&
+        editingTarget.services.join(",") === nextServices.join(",") &&
+        editingTarget.tags.join(",") === nextTags.join(",") &&
+        editingTarget.related.join(",") === nextRelated.join(",") &&
+        editingTarget.playbooks.join(",") === selectedPlaybooks.join(",") &&
+        JSON.stringify(editingTarget.shared_access ?? {}) ===
+          JSON.stringify(access) &&
+        editingTarget.lore_markdown === lore;
+
+      const overrideChanged = !overridesEqual(
+        localOverride,
+        editingTarget?.local_override ?? {}
+      );
+
+      let saved: TargetRecord;
+      if (!sharedUnchanged || !editingTarget) {
+        const input: SaveTargetInput = {
+          id: cleanId,
+          kind,
+          display_name: nextDisplayName,
+          env: nextEnv,
+          role: nextRole,
+          services: nextServices,
+          tags: nextTags,
+          related: nextRelated,
+          playbooks: selectedPlaybooks,
+          access,
+          group: cleanGroup,
+          lore_markdown: lore,
+        };
+        saved = await api.saveTarget(input);
+      } else {
+        saved = editingTarget;
+      }
+
+      if (overrideChanged) {
+        const normOv = normalizeOverrideDraft(localOverride);
+        saved = isOverrideEmpty(normOv)
+          ? await api.deleteTargetOverride(cleanId)
+          : await api.saveTargetOverride(cleanId, normOv);
+      }
+
       await onSaved(saved);
       dialogRef.current?.close();
     } catch (err) {
@@ -258,7 +320,13 @@ export function TargetModal({
               : "新しいターゲットを追加"}
           </h1>
           <div className="mono" style={{ fontSize: "11px", color: "var(--text-muted)" }}>
-            ~/.kurosh/targets/{id.trim() || "<target-id>"}.md
+            {editingTarget?.path
+              ? editingTarget.path
+              : `${workspaceStatus?.targets_dir || "~/.kurosh/targets"}/${
+                  group.trim().replace(/^\/+|\/+$/g, "")
+                    ? `${group.trim().replace(/^\/+|\/+$/g, "")}/`
+                    : ""
+                }${id.trim() || "<target-id>"}.md`}
           </div>
         </div>
         <button
@@ -313,7 +381,13 @@ export function TargetModal({
           )}
 
           <section className="form-section">
-            <h2>2. アクセス方法（スコープ固定）</h2>
+            <h2>
+              2. アクセス方法（スコープ固定
+              {workspaceStatus?.is_shared_workspace && editingTarget?.kind !== "local"
+                ? "・チーム共有"
+                : ""}
+              ）
+            </h2>
 
             {kind === "local" && (
               <div className="field-grid">
@@ -347,7 +421,14 @@ export function TargetModal({
                       value={access.ssh_alias ?? ""}
                       onChange={(e) => {
                         const val = e.target.value;
-                        setAccess({ ...access, ssh_alias: val });
+                        setAccess({
+                          ...access,
+                          ssh_alias: val,
+                          hostname: null,
+                          user: null,
+                          port: null,
+                          proxy_jump: null,
+                        });
                         if (!editingTarget && !id) setId(val);
                       }}
                       placeholder="web-prod-01"
@@ -365,10 +446,10 @@ export function TargetModal({
                           setAccess({
                             ...access,
                             ssh_alias: h.alias,
-                            hostname: h.hostname,
-                            user: h.user,
-                            port: h.port,
-                            proxy_jump: h.proxy_jump,
+                            hostname: null,
+                            user: null,
+                            port: null,
+                            proxy_jump: null,
                           });
                           if (!editingTarget) {
                             setId(h.alias);
@@ -693,6 +774,58 @@ export function TargetModal({
                 </div>
               </div>
             )}
+
+            {kindSupportsPersonalOverride(kind) && (
+              <div className="modal-override-box">
+                <div
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    gap: "8px",
+                    flexWrap: "wrap",
+                  }}
+                >
+                  <span
+                    style={{
+                      display: "inline-flex",
+                      alignItems: "center",
+                      gap: "6px",
+                      fontSize: "12px",
+                      fontWeight: 600,
+                    }}
+                  >
+                    <UserCog size={13} color="var(--accent)" />
+                    個人オーバーライド（このマシン専用・Git 対象外）
+                  </span>
+                  <span
+                    className="mono"
+                    style={{ fontSize: "10.5px", color: "var(--text-muted)" }}
+                  >
+                    ~/.kurosh/local-overrides.yaml
+                  </span>
+                </div>
+                <p
+                  style={{
+                    margin: 0,
+                    fontSize: "11.5px",
+                    color: "var(--text-secondary)",
+                  }}
+                >
+                  チーム共有値と自分の環境が異なる項目（AWS プロファイル名・kube context・SSH Alias・作業ディレクトリ等）だけここで上書きできます。ここだけ変更して保存しても{" "}
+                  <code className="mono">.md</code> ファイルは変更されません。
+                </p>
+                <LocalOverrideFields
+                  kind={kind}
+                  sharedAccess={access}
+                  value={localOverride}
+                  onChange={setLocalOverride}
+                  idPrefix="tm"
+                  sshHosts={sshHosts}
+                  kubeContexts={kubeContexts}
+                />
+              </div>
+            )}
           </section>
 
           <section className="form-section">
@@ -774,6 +907,21 @@ export function TargetModal({
                   required
                 />
               </div>
+              {editingTarget?.kind !== "local" && (
+                <div className="field">
+                  <label htmlFor="tm-group">
+                    フォルダ / グループ（任意・例: <code className="mono">prod</code>）
+                  </label>
+                  <input
+                    id="tm-group"
+                    type="text"
+                    className="mono"
+                    value={group}
+                    onChange={(e) => setGroup(e.target.value)}
+                    placeholder="空欄 = targets/ 直下"
+                  />
+                </div>
+              )}
               <div className="field">
                 <label htmlFor="tm-display-name">表示名</label>
                 <input

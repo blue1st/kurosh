@@ -12,6 +12,7 @@ import {
   Copy,
   ExternalLink,
   FileText,
+  Folder,
   Loader2,
   MessageSquare,
   MessageSquarePlus,
@@ -20,6 +21,7 @@ import {
   ScrollText,
   Server,
   SlidersHorizontal,
+  UserCog,
 } from "lucide-react";
 import { api } from "./api";
 import { AuditLogViewer } from "./components/AuditLogViewer";
@@ -40,6 +42,7 @@ import type {
   SessionSummary,
   TargetRecord,
   UpdateCheckResult,
+  WorkspaceStatus,
 } from "./types";
 
 const HOMEBREW_UPGRADE_CMD = "brew upgrade --cask kurosh";
@@ -50,6 +53,8 @@ type ActiveTab = "session" | "config" | "logs";
 export function App() {
   const [appInfo, setAppInfo] = useState<AppInfo | null>(null);
   const [config, setConfig] = useState<KuroshConfig | null>(null);
+  const [workspaceStatus, setWorkspaceStatus] =
+    useState<WorkspaceStatus | null>(null);
   const [targets, setTargets] = useState<TargetRecord[]>([]);
   const [allSessions, setAllSessions] = useState<SessionSummary[]>([]);
 
@@ -128,12 +133,14 @@ export function App() {
     async (preferredTargetId?: string) => {
       setLoadingData(true);
       try {
-        const [targetList, sessionList] = await Promise.all([
+        const [targetList, sessionList, wsStatus] = await Promise.all([
           api.listTargets(),
           api.listSessions(),
+          api.getWorkspaceStatus().catch(() => null),
         ]);
         setTargets(targetList);
         setAllSessions(sessionList);
+        if (wsStatus) setWorkspaceStatus(wsStatus);
 
         const nextTargetId =
           preferredTargetId &&
@@ -202,6 +209,7 @@ export function App() {
     const handleVisibility = () => {
       if (document.visibilityState === "visible") {
         void runUpdateCheck(false);
+        void loadWorkspaceData();
       }
     };
     document.addEventListener("visibilitychange", handleVisibility);
@@ -343,8 +351,18 @@ export function App() {
   };
 
   const handleSaveConfig = async (updated: KuroshConfig) => {
+    const prevWsPath = (config?.workspace?.path ?? "").trim();
+    const nextWsPath = (updated.workspace?.path ?? "").trim();
     const saved = await api.updateConfig(updated);
     setConfig(saved);
+    if (prevWsPath !== nextWsPath) {
+      await loadWorkspaceData();
+    } else {
+      api
+        .getWorkspaceStatus()
+        .then(setWorkspaceStatus)
+        .catch(() => {});
+    }
     if (saved.updates?.auto_check === false) {
       setUpdateInfo((prev) =>
         prev ? { ...prev, update_available: false } : prev
@@ -363,6 +381,7 @@ export function App() {
         selectedTargetId={selectedTargetId}
         selectedSessionId={selectedSessionId}
         config={config}
+        workspaceStatus={workspaceStatus}
         loading={loadingData}
         onSelectTarget={handleSelectTarget}
         onSelectSession={handleSelectSession}
@@ -491,6 +510,24 @@ export function App() {
                         }
                       >
                         {selectedTarget.env}
+                      </span>
+                    )}
+                    {selectedTarget.group && (
+                      <span
+                        className="badge badge-muted mono"
+                        title={`フォルダ: targets/${selectedTarget.group}`}
+                      >
+                        <Folder size={10} />
+                        {selectedTarget.group}
+                      </span>
+                    )}
+                    {selectedTarget.has_local_override && (
+                      <span
+                        className="badge badge-human"
+                        title="このマシン向けの個人オーバーライドが適用されています (Git 非共有)"
+                      >
+                        <UserCog size={11} />
+                        個人上書き
                       </span>
                     )}
                   </div>
@@ -667,6 +704,7 @@ export function App() {
             {activeTab === "config" && (
               <TargetConfigPanel
                 target={selectedTarget}
+                workspaceStatus={workspaceStatus}
                 onSaved={async (updated) => {
                   await loadWorkspaceData(updated.id);
                 }}
@@ -691,6 +729,7 @@ export function App() {
         open={targetModalState.open}
         editingTarget={targetModalState.editing}
         allTargets={targets}
+        workspaceStatus={workspaceStatus}
         onClose={() => setTargetModalState({ open: false, editing: null })}
         onSaved={async (saved) => {
           await loadWorkspaceData(saved.id);
@@ -703,6 +742,7 @@ export function App() {
 
       <PlaybooksModal
         open={playbooksOpen}
+        workspaceStatus={workspaceStatus}
         onClose={() => setPlaybooksOpen(false)}
       />
 
@@ -721,6 +761,7 @@ export function App() {
           open={settingsOpen}
           config={config}
           appInfo={appInfo}
+          workspaceStatus={workspaceStatus}
           updateInfo={updateInfo}
           onUpdateInfoChange={(next) => {
             setUpdateInfo(next);

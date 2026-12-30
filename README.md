@@ -100,25 +100,36 @@ brew upgrade --cask kurosh
 
 ---
 
-## ランタイムデータ構成
+## ランタイムデータ構成 & チーム共有（Git 管理）
 
 初回起動時に `~/.kurosh/`（環境変数 `KUROSH_HOME` で変更可能）が自動生成されます。すべての設定・ナレッジ・監査ログはローカルにプレーンテキスト（YAML / Markdown / JSONL）で保存されます。
 
+設定モーダルの **「チーム共有ワークスペース (Git 管理)」**（または環境変数 `KUROSH_WORKSPACE`）で Git リポジトリ等のディレクトリを指定すると、共有資産と個人データを明確に分離してチーム運用できます。
+
 ```text
+# 個人ローカル専用 (~/.kurosh/) — Git 共有対象外
 ~/.kurosh/
-├── config.yaml                         # LLM プロバイダ・タイムアウト・プライバシー・安全ガード設定
+├── config.yaml                         # LLM API Key・共有ワークスペースパス・個人設定
+├── local-overrides.yaml                # ターゲット単位の個人オーバーライド（aws_profile / kube_context / ssh_alias / working_dir 等）
 ├── targets/
-│   ├── web-prod-01.md                  # kind: ssh (Frontmatter + 固有知識 Markdown)
-│   ├── billing-k8s.md                  # kind: k8s
-│   └── checkout-api.md                 # kind: gcloud
-├── playbooks/
-│   ├── gcp-cloudrun.md                 # ビルトイン / カスタム運用 Playbook
-│   └── ...
+│   └── local.md                        # このローカルマシン専用ノート（共有モード時もローカル保持）
 ├── sessions/
 │   └── <target_id>/
 │       └── YYYYMMDD-HHMMSS-xxxx.jsonl  # セッション単位の監査ログ
 └── reports/
     └── YYYYMMDD-<target_id>-...-report.md
+
+# チーム共有ワークスペース（任意の Git リポジトリ等）
+<team-ops-repo>/
+├── workspace.yaml                      # 任意: ワークスペース名・共有追加 Read-only ホワイトリスト
+├── targets/                            # サブディレクトリ階層に対応
+│   ├── prod/
+│   │   ├── web-prod-01.md
+│   │   └── checkout-api.md
+│   └── stg/
+│       └── checkout-api.md
+└── playbooks/                          # ビルトインはアプリ内蔵のため、追加・上書き分のみ配置
+    └── company-deploy.md
 ```
 
 ---

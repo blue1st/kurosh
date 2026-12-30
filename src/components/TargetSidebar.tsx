@@ -4,6 +4,9 @@ import {
   BookOpen,
   ChevronDown,
   ChevronRight,
+  Folder,
+  FolderGit2,
+  GitBranch,
   Loader2,
   MessageSquarePlus,
   Plus,
@@ -13,6 +16,7 @@ import {
   SlidersHorizontal,
   Terminal,
   Trash2,
+  UserCog,
 } from "lucide-react";
 import { MAX_CONCURRENT_RUNNING, sessionKeyOf } from "../sessionRunner";
 import { formatTargetAccess, TARGET_KIND_META } from "../targetKinds";
@@ -22,6 +26,7 @@ import type {
   SessionSummary,
   TargetKind,
   TargetRecord,
+  WorkspaceStatus,
 } from "../types";
 
 interface TargetSidebarProps {
@@ -31,6 +36,7 @@ interface TargetSidebarProps {
   selectedTargetId: string | null;
   selectedSessionId: string | null;
   config: KuroshConfig | null;
+  workspaceStatus?: WorkspaceStatus | null;
   loading: boolean;
   onSelectTarget: (targetId: string) => void;
   onSelectSession: (targetId: string, sessionId: string) => void;
@@ -62,6 +68,7 @@ export function TargetSidebar({
   selectedTargetId,
   selectedSessionId,
   config,
+  workspaceStatus,
   loading,
   onSelectTarget,
   onSelectSession,
@@ -76,6 +83,7 @@ export function TargetSidebar({
 }: TargetSidebarProps) {
   const [query, setQuery] = useState("");
   const [kindFilter, setKindFilter] = useState<TargetKind | "all">("all");
+  const [groupFilter, setGroupFilter] = useState<string>("all");
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   const [archivedOpen, setArchivedOpen] = useState<Record<string, boolean>>({});
 
@@ -87,14 +95,19 @@ export function TargetSidebar({
   ).length;
 
   const presentKinds = Array.from(new Set(targets.map((t) => t.kind)));
+  const presentGroups = Array.from(
+    new Set(targets.map((t) => t.group).filter((g): g is string => Boolean(g)))
+  ).sort();
 
   const filtered = targets.filter((t) => {
     if (kindFilter !== "all" && t.kind !== kindFilter) return false;
+    if (groupFilter !== "all" && (t.group ?? "") !== groupFilter) return false;
     const q = query.trim().toLowerCase();
     if (!q) return true;
     return (
       t.id.toLowerCase().includes(q) ||
       t.display_name.toLowerCase().includes(q) ||
+      (t.group?.toLowerCase().includes(q) ?? false) ||
       (t.role?.toLowerCase().includes(q) ?? false) ||
       (t.env?.toLowerCase().includes(q) ?? false) ||
       t.services.some((s) => s.toLowerCase().includes(q)) ||
@@ -165,6 +178,38 @@ export function TargetSidebar({
         </div>
       </div>
 
+      {workspaceStatus &&
+        (workspaceStatus.is_shared_workspace || workspaceStatus.is_git_repo) && (
+          <button
+            type="button"
+            className="sidebar-workspace-bar"
+            onClick={onOpenSettings}
+            title={`共有ワークスペース: ${workspaceStatus.resolved_path}（クリックして設定を開く）`}
+          >
+            <span className="sidebar-ws-name">
+              <FolderGit2 size={12} color="var(--accent)" />
+              <span>{workspaceStatus.workspace_name || "Workspace"}</span>
+            </span>
+            <span className="sidebar-ws-meta">
+              {workspaceStatus.is_git_repo && workspaceStatus.git_branch && (
+                <span className="sidebar-git-pill mono">
+                  <GitBranch size={10} />
+                  {workspaceStatus.git_branch}
+                </span>
+              )}
+              {workspaceStatus.is_git_repo &&
+                workspaceStatus.git_dirty_count > 0 && (
+                  <span
+                    className="sidebar-dirty-pill mono"
+                    title={`未コミット変更 ${workspaceStatus.git_dirty_count} 件`}
+                  >
+                    ●{workspaceStatus.git_dirty_count}
+                  </span>
+                )}
+            </span>
+          </button>
+        )}
+
       <div className="sidebar-search">
         <div className="search-box">
           <Search size={14} aria-hidden="true" />
@@ -172,7 +217,7 @@ export function TargetSidebar({
             type="search"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="ターゲット・サービス・タグ検索..."
+            placeholder="ターゲット・フォルダ・タグ検索..."
             aria-label="ターゲットを検索"
           />
         </div>
@@ -194,6 +239,29 @@ export function TargetSidebar({
                 onClick={() => setKindFilter(k)}
               >
                 {TARGET_KIND_META[k].shortLabel}
+              </button>
+            ))}
+          </div>
+        )}
+
+        {presentGroups.length > 0 && (
+          <div className="kind-filter-row" role="group" aria-label="フォルダフィルタ">
+            <button
+              type="button"
+              className={`filter-pill ${groupFilter === "all" ? "active" : ""}`}
+              onClick={() => setGroupFilter("all")}
+            >
+              全フォルダ
+            </button>
+            {presentGroups.map((g) => (
+              <button
+                key={g}
+                type="button"
+                className={`filter-pill mono ${groupFilter === g ? "active" : ""}`}
+                onClick={() => setGroupFilter(g)}
+                style={{ fontSize: "10.5px" }}
+              >
+                {g}
               </button>
             ))}
           </div>
@@ -292,6 +360,14 @@ export function TargetSidebar({
                           {label}
                         </span>
                         <span className="host-alias">{target.display_name}</span>
+                        {target.has_local_override && (
+                          <span
+                            className="override-dot-badge"
+                            title="このマシン向けの個人オーバーライドが適用されています (Git 非共有)"
+                          >
+                            <UserCog size={10} />
+                          </span>
+                        )}
                         {targetHasWaiting && (
                           <span
                             className="status-dot waiting"
@@ -308,7 +384,15 @@ export function TargetSidebar({
                       </span>
                       {target.env && <span className={envClass}>{target.env}</span>}
                     </div>
-                    <span className="host-meta mono">{formatTargetAccess(target)}</span>
+                    <span className="host-meta mono">
+                      {target.group && (
+                        <span className="target-group-inline" title={`フォルダ: targets/${target.group}`}>
+                          <Folder size={9} />
+                          {target.group}/
+                        </span>
+                      )}
+                      {formatTargetAccess(target)}
+                    </span>
                     {(target.role || target.services.length > 0) && (
                       <span className="host-role">
                         {target.role || target.services.join(", ")}

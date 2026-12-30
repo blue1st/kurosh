@@ -8,9 +8,14 @@ import {
   ExternalLink,
   Eye,
   EyeOff,
+  FolderGit2,
+  FolderOpen,
+  FolderPlus,
+  GitBranch,
   Loader2,
   PlugZap,
   RefreshCw,
+  RotateCcw,
   Save,
   Sparkles,
   X,
@@ -23,12 +28,14 @@ import type {
   KuroshConfig,
   LlmTestResult,
   UpdateCheckResult,
+  WorkspaceStatus,
 } from "../types";
 
 interface SettingsModalProps {
   open: boolean;
   config: KuroshConfig;
   appInfo: AppInfo | null;
+  workspaceStatus?: WorkspaceStatus | null;
   updateInfo?: UpdateCheckResult | null;
   onUpdateInfoChange?: (info: UpdateCheckResult) => void;
   onOpenOnboarding?: () => void;
@@ -40,6 +47,7 @@ export function SettingsModal({
   open,
   config,
   appInfo,
+  workspaceStatus,
   updateInfo,
   onUpdateInfoChange,
   onOpenOnboarding,
@@ -72,6 +80,16 @@ export function SettingsModal({
   const [testingLlm, setTestingLlm] = useState(false);
   const [testResult, setTestResult] = useState<LlmTestResult | null>(null);
 
+  const [wsPreview, setWsPreview] = useState<WorkspaceStatus | null>(
+    workspaceStatus ?? null
+  );
+  const [wsBusy, setWsBusy] = useState(false);
+  const [wsNotice, setWsNotice] = useState<{
+    tone: "ok" | "fail";
+    text: string;
+  } | null>(null);
+  const [showDirtyFiles, setShowDirtyFiles] = useState(false);
+
   useEffect(() => {
     setDraft({
       ...config,
@@ -79,14 +97,20 @@ export function SettingsModal({
         ...config.llm,
         provider: inferProvider(config.llm),
       },
+      workspace: {
+        path: config.workspace?.path ?? "",
+      },
     });
     setWhitelistText(config.safety.readonly_whitelist.join("\n"));
     if (open) {
       setError(null);
       setModelFetchError(null);
       setTestResult(null);
+      setWsNotice(null);
+      setShowDirtyFiles(false);
+      setWsPreview(workspaceStatus ?? null);
     }
-  }, [config, open]);
+  }, [config, open, workspaceStatus]);
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -240,6 +264,65 @@ export function SettingsModal({
     }
   };
 
+  const handleInspectWorkspace = async (rawPath?: string) => {
+    setWsBusy(true);
+    setWsNotice(null);
+    try {
+      const targetPath = (rawPath ?? draft.workspace?.path ?? "").trim();
+      const st = await api.inspectWorkspacePath(targetPath || null);
+      setWsPreview(st);
+    } catch (err) {
+      setWsNotice({ tone: "fail", text: String(err) });
+    } finally {
+      setWsBusy(false);
+    }
+  };
+
+  const handlePickWorkspaceDir = async () => {
+    setWsBusy(true);
+    setWsNotice(null);
+    try {
+      const picked = await api.pickWorkspaceDirectory();
+      if (picked) {
+        setDraft((prev) => ({
+          ...prev,
+          workspace: { path: picked },
+        }));
+        const st = await api.inspectWorkspacePath(picked);
+        setWsPreview(st);
+      }
+    } catch (err) {
+      setWsNotice({ tone: "fail", text: String(err) });
+    } finally {
+      setWsBusy(false);
+    }
+  };
+
+  const handleInitWorkspace = async () => {
+    const targetPath = (draft.workspace?.path ?? "").trim();
+    if (!targetPath) {
+      setWsNotice({
+        tone: "fail",
+        text: "初期化するディレクトリパスを入力するか「フォルダ選択」で指定してください。",
+      });
+      return;
+    }
+    setWsBusy(true);
+    setWsNotice(null);
+    try {
+      const st = await api.initWorkspaceDirectory(targetPath);
+      setWsPreview(st);
+      setWsNotice({
+        tone: "ok",
+        text: "targets/・playbooks/・workspace.yaml を作成しました。「設定を保存」で切り替わります。",
+      });
+    } catch (err) {
+      setWsNotice({ tone: "fail", text: String(err) });
+    } finally {
+      setWsBusy(false);
+    }
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setSaving(true);
@@ -250,9 +333,14 @@ export function SettingsModal({
         .map((line) => line.trim())
         .filter(Boolean);
 
+      const cleanWsPath = (draft.workspace?.path ?? "").trim();
+
       await onSave({
         ...draft,
         onboarding_completed: true,
+        workspace: {
+          path: cleanWsPath || null,
+        },
         safety: {
           ...draft.safety,
           readonly_whitelist: parsedWhitelist,
@@ -580,6 +668,171 @@ export function SettingsModal({
                 />
               </div>
             </div>
+          </section>
+
+          <section className="form-section">
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px", flexWrap: "wrap" }}>
+              <h2 style={{ display: "flex", alignItems: "center", gap: "6px" }}>
+                <FolderGit2 size={15} color="var(--accent)" />
+                チーム共有ワークスペース (Git 管理)
+              </h2>
+              {wsPreview?.is_shared_workspace && (
+                <span className="badge badge-safe">共有モード</span>
+              )}
+            </div>
+            <p style={{ margin: 0, fontSize: "12px", color: "var(--text-secondary)", lineHeight: 1.55 }}>
+              チームで Git 管理しているディレクトリを指定すると、<code className="mono">targets/</code>・
+              <code className="mono">playbooks/</code>・<code className="mono">workspace.yaml</code>{" "}
+              をそこから読み書きします。API Key・監査ログ・個人オーバーライド（
+              <code className="mono">local-overrides.yaml</code>）は常に{" "}
+              <code className="mono">~/.kurosh/</code> にローカル保存されます。
+            </p>
+
+            <div className="field-grid">
+              <div className="field full">
+                <label htmlFor="cfg-workspace-path">
+                  共有ワークスペースパス（空欄でデフォルト <code className="mono">~/.kurosh</code>）
+                </label>
+                <div style={{ display: "flex", gap: "6px", flexWrap: "wrap" }}>
+                  <input
+                    id="cfg-workspace-path"
+                    type="text"
+                    className="mono"
+                    style={{ flex: "1 1 260px" }}
+                    value={draft.workspace?.path ?? ""}
+                    onChange={(e) => {
+                      setDraft({
+                        ...draft,
+                        workspace: { path: e.target.value },
+                      });
+                      setWsNotice(null);
+                    }}
+                    placeholder="例: ~/src/team-infra-ops"
+                  />
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    onClick={() => void handlePickWorkspaceDir()}
+                    disabled={wsBusy}
+                  >
+                    <FolderOpen size={13} />
+                    フォルダ選択
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    onClick={() => void handleInspectWorkspace()}
+                    disabled={wsBusy}
+                  >
+                    {wsBusy ? (
+                      <Loader2 size={13} className="spin" />
+                    ) : (
+                      <RefreshCw size={13} />
+                    )}
+                    状態確認
+                  </button>
+                  {(draft.workspace?.path ?? "").trim() && (
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm"
+                      onClick={() => {
+                        setDraft({ ...draft, workspace: { path: "" } });
+                        setWsNotice(null);
+                        void handleInspectWorkspace("");
+                      }}
+                      title="デフォルト (~/.kurosh) に戻す"
+                    >
+                      <RotateCcw size={13} />
+                      戻す
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            {wsNotice && (
+              <div className={`llm-test-banner ${wsNotice.tone}`}>
+                {wsNotice.text}
+              </div>
+            )}
+
+            {wsPreview && (
+              <div className="workspace-status-card">
+                <div className="workspace-status-top">
+                  <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+                    <strong className="mono" style={{ fontSize: "12px" }}>
+                      {wsPreview.resolved_path}
+                    </strong>
+                    {wsPreview.exists ? (
+                      <span className="badge badge-safe">存在</span>
+                    ) : (
+                      <span className="badge badge-warn">未作成</span>
+                    )}
+                    {wsPreview.is_git_repo && (
+                      <span className="badge badge-human">
+                        <GitBranch size={11} />
+                        {wsPreview.git_branch || "git"}
+                      </span>
+                    )}
+                    {wsPreview.is_git_repo && wsPreview.git_dirty_count > 0 && (
+                      <button
+                        type="button"
+                        className="badge badge-warn"
+                        style={{ cursor: "pointer" }}
+                        onClick={() => setShowDirtyFiles((v) => !v)}
+                        title="クリックして未コミットの変更ファイルを表示"
+                      >
+                        未コミット {wsPreview.git_dirty_count} 件
+                      </button>
+                    )}
+                    {wsPreview.extra_readonly_count > 0 && (
+                      <span className="badge badge-muted">
+                        共有 Read-only +{wsPreview.extra_readonly_count}
+                      </span>
+                    )}
+                  </div>
+
+                  <div style={{ display: "flex", gap: "6px" }}>
+                    {(draft.workspace?.path ?? "").trim() && (
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-sm"
+                        onClick={() => void handleInitWorkspace()}
+                        disabled={wsBusy}
+                        title="targets/・playbooks/・workspace.yaml を作成"
+                      >
+                        <FolderPlus size={12} />
+                        雛形を初期化
+                      </button>
+                    )}
+                    {wsPreview.exists && (
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-sm"
+                        onClick={() =>
+                          void api.revealInFileManager(wsPreview.resolved_path)
+                        }
+                      >
+                        <FolderOpen size={12} />
+                        Finder
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                <div className="workspace-status-paths mono">
+                  <div>targets: {wsPreview.targets_dir}</div>
+                  <div>playbooks: {wsPreview.playbooks_dir}</div>
+                  <div>個人上書き (ローカル専用): {wsPreview.overrides_path}</div>
+                </div>
+
+                {showDirtyFiles && wsPreview.git_dirty_files.length > 0 && (
+                  <pre className="workspace-dirty-pre mono">
+                    {wsPreview.git_dirty_files.join("\n")}
+                  </pre>
+                )}
+              </div>
+            )}
           </section>
 
           <section className="form-section">
