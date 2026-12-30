@@ -1,0 +1,254 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <!-- Rich obsidian slate background -->
+    <radialGradient id="bg-grad" cx="50%" cy="32%" r="76%">
+      <stop offset="0%" stop-color="#1d283d"/>
+      <stop offset="52%" stop-color="#0d1424"/>
+      <stop offset="100%" stop-color="#060911"/>
+    </radialGradient>
+
+    <!-- Ambient command aura -->
+    <radialGradient id="command-aura" cx="50%" cy="62%" r="48%">
+      <stop offset="0%" stop-color="#10b981" stop-opacity="0.30"/>
+      <stop offset="55%" stop-color="#06b6d4" stop-opacity="0.11"/>
+      <stop offset="100%" stop-color="#060911" stop-opacity="0"/>
+    </radialGradient>
+
+    <!-- Top fleet subtle cyan glow -->
+    <radialGradient id="fleet-aura" cx="50%" cy="26%" r="44%">
+      <stop offset="0%" stop-color="#38bdf8" stop-opacity="0.16"/>
+      <stop offset="100%" stop-color="#060911" stop-opacity="0"/>
+    </radialGradient>
+
+    <!-- Server blade surface (back row) -->
+    <linearGradient id="node-back-fill" x1="50%" y1="0%" x2="50%" y2="100%">
+      <stop offset="0%" stop-color="#1e2b42"/>
+      <stop offset="100%" stop-color="#101829"/>
+    </linearGradient>
+
+    <!-- Server blade surface (front row) -->
+    <linearGradient id="node-front-fill" x1="50%" y1="0%" x2="50%" y2="100%">
+      <stop offset="0%" stop-color="#24344f"/>
+      <stop offset="100%" stop-color="#111a2d"/>
+    </linearGradient>
+
+    <!-- Server blade rim -->
+    <linearGradient id="node-stroke" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#94a3b8" stop-opacity="0.55"/>
+      <stop offset="50%" stop-color="#38bdf8" stop-opacity="0.35"/>
+      <stop offset="100%" stop-color="#334155" stop-opacity="0.65"/>
+    </linearGradient>
+
+    <!-- Console surface -->
+    <linearGradient id="console-fill" x1="50%" y1="0%" x2="50%" y2="100%">
+      <stop offset="0%" stop-color="#19253a"/>
+      <stop offset="55%" stop-color="#0c1322"/>
+      <stop offset="100%" stop-color="#070c17"/>
+    </linearGradient>
+
+    <!-- Console glowing border -->
+    <linearGradient id="console-stroke" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#6ee7b7" stop-opacity="0.88"/>
+      <stop offset="50%" stop-color="#22d3ee" stop-opacity="0.72"/>
+      <stop offset="100%" stop-color="#38bdf8" stop-opacity="0.55"/>
+    </linearGradient>
+
+    <!-- Routing beam gradient (userSpaceOnUse so vertical lines render cleanly) -->
+    <linearGradient id="beam-grad" gradientUnits="userSpaceOnUse" x1="512" y1="556" x2="512" y2="280">
+      <stop offset="0%" stop-color="#34d399"/>
+      <stop offset="55%" stop-color="#22d3ee"/>
+      <stop offset="100%" stop-color="#38bdf8" stop-opacity="0.85"/>
+    </linearGradient>
+
+    <!-- Prompt gradient -->
+    <linearGradient id="prompt-grad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#6ee7b7"/>
+      <stop offset="48%" stop-color="#10b981"/>
+      <stop offset="100%" stop-color="#22d3ee"/>
+    </linearGradient>
+
+    <!-- Cursor gradient -->
+    <linearGradient id="cursor-grad" x1="0%" y1="50%" x2="100%" y2="50%">
+      <stop offset="0%" stop-color="#10b981"/>
+      <stop offset="100%" stop-color="#38bdf8"/>
+    </linearGradient>
+
+    <!-- Soft shadows -->
+    <filter id="card-shadow" x="-15%" y="-15%" width="130%" height="145%">
+      <feDropShadow dx="0" dy="14" stdDeviation="16" flood-color="#000000" flood-opacity="0.58"/>
+    </filter>
+
+    <filter id="console-shadow" x="-15%" y="-15%" width="130%" height="145%">
+      <feDropShadow dx="0" dy="20" stdDeviation="24" flood-color="#000000" flood-opacity="0.70"/>
+    </filter>
+
+    <!-- Luminous glow for prompt & beams -->
+    <filter id="neon-glow" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="12" result="blur"/>
+      <feMerge>
+        <feMergeNode in="blur"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+
+    <filter id="led-glow" x="-80%" y="-80%" width="260%" height="260%">
+      <feGaussianBlur stdDeviation="6" result="blur"/>
+      <feMerge>
+        <feMergeNode in="blur"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+
+    <clipPath id="mac-squircle">
+      <rect x="0" y="0" width="1024" height="1024" rx="228" ry="228"/>
+    </clipPath>
+  </defs>
+
+  <g clip-path="url(#mac-squircle)">
+    <!-- Backdrop -->
+    <rect x="0" y="0" width="1024" height="1024" fill="url(#bg-grad)"/>
+
+    <!-- Precision subtle grid -->
+    <g stroke="#94a3b8" stroke-opacity="0.045" stroke-width="2">
+      <line x1="256" y1="0" x2="256" y2="1024"/>
+      <line x1="512" y1="0" x2="512" y2="1024"/>
+      <line x1="768" y1="0" x2="768" y2="1024"/>
+      <line x1="0" y1="256" x2="1024" y2="256"/>
+      <line x1="0" y1="512" x2="1024" y2="512"/>
+      <line x1="0" y1="768" x2="1024" y2="768"/>
+    </g>
+
+    <rect x="0" y="0" width="1024" height="1024" fill="url(#fleet-aura)"/>
+    <rect x="0" y="0" width="1024" height="1024" fill="url(#command-aura)"/>
+
+    <!-- Orchestration routing lines (connecting all 6 server nodes to the command console) -->
+    <g filter="url(#neon-glow)" fill="none" stroke="url(#beam-grad)" stroke-linecap="round" stroke-linejoin="round">
+      <!-- Vertical inter-row links (Row 1 -> Row 2) -->
+      <line x1="242" y1="286" x2="242" y2="334" stroke-width="8" opacity="0.72"/>
+      <line x1="512" y1="286" x2="512" y2="334" stroke-width="8" opacity="0.78"/>
+      <line x1="782" y1="286" x2="782" y2="334" stroke-width="8" opacity="0.72"/>
+
+      <!-- Converging command bus (Row 2 -> Foreground Console) -->
+      <!-- Left column -> Console -->
+      <path d="M 242 448 L 242 486 Q 242 508 264 508 L 368 508 Q 390 508 390 530 L 390 554" stroke-width="10"/>
+      <!-- Center column -> Console -->
+      <line x1="512" y1="448" x2="512" y2="554" stroke-width="10"/>
+      <!-- Right column -> Console -->
+      <path d="M 782 448 L 782 486 Q 782 508 760 508 L 656 508 Q 634 508 634 530 L 634 554" stroke-width="10"/>
+    </g>
+
+    <!-- Server Fleet: Row 1 (3 server nodes) -->
+    <g filter="url(#card-shadow)">
+      <!-- Server 1 (Top-Left) -->
+      <rect x="136" y="168" width="212" height="118" rx="26" fill="url(#node-back-fill)" stroke="url(#node-stroke)" stroke-width="5"/>
+      <rect x="166" y="218" width="102" height="16" rx="8" fill="#475569" opacity="0.75"/>
+      <rect x="166" y="244" width="68" height="12" rx="6" fill="#334155" opacity="0.7"/>
+      <circle cx="308" cy="226" r="11" fill="#34d399" filter="url(#led-glow)"/>
+
+      <!-- Server 2 (Top-Center) -->
+      <rect x="406" y="168" width="212" height="118" rx="26" fill="url(#node-back-fill)" stroke="url(#node-stroke)" stroke-width="5"/>
+      <rect x="436" y="218" width="102" height="16" rx="8" fill="#475569" opacity="0.75"/>
+      <rect x="436" y="244" width="68" height="12" rx="6" fill="#334155" opacity="0.7"/>
+      <circle cx="578" cy="226" r="11" fill="#22d3ee" filter="url(#led-glow)"/>
+
+      <!-- Server 3 (Top-Right) -->
+      <rect x="676" y="168" width="212" height="118" rx="26" fill="url(#node-back-fill)" stroke="url(#node-stroke)" stroke-width="5"/>
+      <rect x="706" y="218" width="102" height="16" rx="8" fill="#475569" opacity="0.75"/>
+      <rect x="706" y="244" width="68" height="12" rx="6" fill="#334155" opacity="0.7"/>
+      <circle cx="848" cy="226" r="11" fill="#38bdf8" filter="url(#led-glow)"/>
+    </g>
+
+    <!-- Server Fleet: Row 2 (3 active server nodes) -->
+    <g filter="url(#card-shadow)">
+      <!-- Server 4 (Mid-Left) -->
+      <rect x="136" y="330" width="212" height="118" rx="26" fill="url(#node-front-fill)" stroke="url(#node-stroke)" stroke-width="5.5"/>
+      <rect x="166" y="378" width="102" height="16" rx="8" fill="#64748b" opacity="0.85"/>
+      <rect x="166" y="404" width="76" height="12" rx="6" fill="#475569" opacity="0.75"/>
+      <circle cx="308" cy="388" r="12" fill="#22d3ee" filter="url(#led-glow)"/>
+
+      <!-- Server 5 (Mid-Center) -->
+      <rect x="406" y="330" width="212" height="118" rx="26" fill="url(#node-front-fill)" stroke="url(#node-stroke)" stroke-width="5.5"/>
+      <rect x="436" y="378" width="102" height="16" rx="8" fill="#64748b" opacity="0.85"/>
+      <rect x="436" y="404" width="76" height="12" rx="6" fill="#475569" opacity="0.75"/>
+      <circle cx="578" cy="388" r="12" fill="#34d399" filter="url(#led-glow)"/>
+
+      <!-- Server 6 (Mid-Right) -->
+      <rect x="676" y="330" width="212" height="118" rx="26" fill="url(#node-front-fill)" stroke="url(#node-stroke)" stroke-width="5.5"/>
+      <rect x="706" y="378" width="102" height="16" rx="8" fill="#64748b" opacity="0.85"/>
+      <rect x="706" y="404" width="76" height="12" rx="6" fill="#475569" opacity="0.75"/>
+      <circle cx="848" cy="388" r="12" fill="#34d399" filter="url(#led-glow)"/>
+    </g>
+
+    <!-- Foreground Command Console Hub -->
+    <g filter="url(#console-shadow)">
+      <rect
+        x="164"
+        y="550"
+        width="696"
+        height="310"
+        rx="48"
+        fill="url(#console-fill)"
+        stroke="url(#console-stroke)"
+        stroke-width="10"
+      />
+    </g>
+
+    <!-- Subtle top glass highlight inside console -->
+    <path
+      d="M 212 558 L 812 558 Q 852 558 852 598 L 852 632 Q 512 662 172 632 L 172 598 Q 172 558 212 558 Z"
+      fill="#ffffff"
+      opacity="0.06"
+    />
+
+    <!-- Connection anchor ports on top edge of console -->
+    <g filter="url(#led-glow)">
+      <circle cx="390" cy="550" r="10" fill="#34d399"/>
+      <circle cx="512" cy="550" r="10" fill="#22d3ee"/>
+      <circle cx="634" cy="550" r="10" fill="#34d399"/>
+    </g>
+
+    <!-- Bold Glowing Shell Prompt: >_ -->
+    <g filter="url(#neon-glow)">
+      <!-- Sharp Chevron '>' -->
+      <path
+        d="M 272 634 L 386 710 L 272 786"
+        fill="none"
+        stroke="url(#prompt-grad)"
+        stroke-width="46"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+      />
+      <!-- Underscore bar '_' -->
+      <rect
+        x="426"
+        y="760"
+        width="148"
+        height="44"
+        rx="22"
+        ry="22"
+        fill="url(#cursor-grad)"
+      />
+    </g>
+
+    <!-- Subtle stylized multi-stream telemetry bars on right side of console -->
+    <g opacity="0.55">
+      <rect x="626" y="654" width="166" height="16" rx="8" fill="#38bdf8" opacity="0.55"/>
+      <rect x="626" y="694" width="124" height="16" rx="8" fill="#34d399" opacity="0.65"/>
+      <rect x="626" y="734" width="150" height="16" rx="8" fill="#64748b" opacity="0.55"/>
+    </g>
+
+    <!-- Outer glass rim -->
+    <rect
+      x="6"
+      y="6"
+      width="1012"
+      height="1012"
+      rx="222"
+      ry="222"
+      fill="none"
+      stroke="#ffffff"
+      stroke-opacity="0.10"
+      stroke-width="12"
+    />
+  </g>
+</svg>

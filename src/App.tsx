@@ -1,0 +1,583 @@
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+  useSyncExternalStore,
+} from "react";
+import {
+  FileText,
+  Loader2,
+  MessageSquare,
+  MessageSquarePlus,
+  PlugZap,
+  Plus,
+  ScrollText,
+  Server,
+  SlidersHorizontal,
+} from "lucide-react";
+import { api } from "./api";
+import { AuditLogViewer } from "./components/AuditLogViewer";
+import { PlaybooksModal } from "./components/PlaybooksModal";
+import { SessionWorkspace } from "./components/SessionWorkspace";
+import { SettingsModal } from "./components/SettingsModal";
+import { TargetConfigPanel } from "./components/TargetConfigPanel";
+import { TargetModal } from "./components/TargetModal";
+import { TargetSidebar } from "./components/TargetSidebar";
+import { sessionKeyOf, sessionRunner } from "./sessionRunner";
+import { formatTargetAccess, TARGET_KIND_META } from "./targetKinds";
+import type {
+  AppInfo,
+  ConnectionTestResult,
+  KuroshConfig,
+  SessionRunStatus,
+  SessionSummary,
+  TargetRecord,
+} from "./types";
+
+type ActiveTab = "session" | "config" | "logs";
+
+export function App() {
+  const [appInfo, setAppInfo] = useState<AppInfo | null>(null);
+  const [config, setConfig] = useState<KuroshConfig | null>(null);
+  const [targets, setTargets] = useState<TargetRecord[]>([]);
+  const [allSessions, setAllSessions] = useState<SessionSummary[]>([]);
+
+  const [selectedTargetId, setSelectedTargetId] = useState<string | null>(null);
+  const [selectedSessionId, setSelectedSessionId] = useState<string | null>(null);
+  const [activeTab, setActiveTab] = useState<ActiveTab>("session");
+
+  const [loadingData, setLoadingData] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [playbooksOpen, setPlaybooksOpen] = useState(false);
+  const [targetModalState, setTargetModalState] = useState<{
+    open: boolean;
+    editing: TargetRecord | null;
+  }>({ open: false, editing: null });
+
+  const runnerVersion = useSyncExternalStore(
+    sessionRunner.subscribe,
+    sessionRunner.getVersion
+  );
+
+  const [testingConn, setTestingConn] = useState(false);
+  const [connResult, setConnResult] = useState<{
+    targetId: string;
+    result: ConnectionTestResult;
+  } | null>(null);
+  const [bootError, setBootError] = useState<string | null>(null);
+
+  const sessionsByTarget = useMemo(() => {
+    const grouped: Record<string, SessionSummary[]> = {};
+    for (const s of allSessions) {
+      if (!grouped[s.target_id]) grouped[s.target_id] = [];
+      grouped[s.target_id].push(s);
+    }
+    return grouped;
+  }, [allSessions]);
+
+  const refreshSessions = useCallback(async () => {
+    try {
+      const list = await api.listSessions();
+      setAllSessions(list);
+      return list;
+    } catch (e) {
+      setBootError(String(e));
+      return [];
+    }
+  }, []);
+
+  useEffect(() => {
+    sessionRunner.setSessionsMutatedCallback(() => {
+      void refreshSessions();
+    });
+    return () => sessionRunner.setSessionsMutatedCallback(null);
+  }, [refreshSessions]);
+
+  const sessionStatuses = useMemo(() => {
+    void runnerVersion;
+    const map: Record<string, SessionRunStatus> = {};
+    for (const [k, st] of sessionRunner.getAllStates()) {
+      map[k] = st.runStatus;
+    }
+    return map;
+  }, [runnerVersion]);
+
+  const ensureRuntimeLoaded = useCallback(
+    async (targetId: string, sessionId: string) => {
+      await sessionRunner.ensureLoaded(targetId, sessionId);
+    },
+    []
+  );
+
+  const loadWorkspaceData = useCallback(
+    async (preferredTargetId?: string) => {
+      setLoadingData(true);
+      try {
+        const [targetList, sessionList] = await Promise.all([
+          api.listTargets(),
+          api.listSessions(),
+        ]);
+        setTargets(targetList);
+        setAllSessions(sessionList);
+
+        const nextTargetId =
+          preferredTargetId &&
+          targetList.some((t) => t.id === preferredTargetId)
+            ? preferredTargetId
+            : selectedTargetId &&
+                targetList.some((t) => t.id === selectedTargetId)
+              ? selectedTargetId
+              : targetList[0]?.id ?? null;
+
+        setSelectedTargetId(nextTargetId);
+        if (nextTargetId) {
+          const targetSessions = sessionList.filter(
+            (s) => s.target_id === nextTargetId
+          );
+          const keepCurrent =
+            selectedSessionId &&
+            targetSessions.some((s) => s.session_id === selectedSessionId);
+          if (!keepCurrent) {
+            const pick = targetSessions[0]?.session_id ?? null;
+            setSelectedSessionId(pick);
+            if (pick) {
+              void ensureRuntimeLoaded(nextTargetId, pick);
+            }
+          }
+        }
+      } catch (e) {
+        setBootError(String(e));
+      } finally {
+        setLoadingData(false);
+      }
+    },
+    [selectedTargetId, selectedSessionId, ensureRuntimeLoaded]
+  );
+
+  useEffect(() => {
+    Promise.all([api.getAppInfo(), api.getConfig()])
+      .then(([info, cfg]) => {
+        setAppInfo(info);
+        setConfig(cfg);
+      })
+      .catch((e) => setBootError(String(e)));
+
+    void loadWorkspaceData();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const selectedTarget =
+    targets.find((t) => t.id === selectedTargetId) ?? null;
+
+  const selectedSessionMeta =
+    selectedTarget && selectedSessionId
+      ? (sessionsByTarget[selectedTarget.id] ?? []).find(
+          (s) => s.session_id === selectedSessionId
+        ) ?? null
+      : null;
+
+  const handleNewSession = async (targetId: string) => {
+    try {
+      const created = await api.createSession(targetId);
+      sessionRunner.initFreshSession(targetId, created.session_id);
+      await refreshSessions();
+      setSelectedTargetId(targetId);
+      setSelectedSessionId(created.session_id);
+      setActiveTab("session");
+      setConnResult(null);
+    } catch (e) {
+      setBootError(String(e));
+    }
+  };
+
+  const handleSelectTarget = (targetId: string) => {
+    setSelectedTargetId(targetId);
+    setConnResult(null);
+    const list = sessionsByTarget[targetId] ?? [];
+    if (list.length > 0) {
+      const latest = list.find((s) => !s.archived) ?? list[0];
+      setSelectedSessionId(latest.session_id);
+      void ensureRuntimeLoaded(targetId, latest.session_id);
+    } else {
+      setSelectedSessionId(null);
+    }
+  };
+
+  const handleArchiveSession = async (targetId: string, sessionId: string) => {
+    try {
+      sessionRunner.stopSession(sessionKeyOf(targetId, sessionId));
+      await api.archiveSession(targetId, sessionId);
+      await refreshSessions();
+    } catch (e) {
+      setBootError(String(e));
+    }
+  };
+
+  const handleUnarchiveSession = async (targetId: string, sessionId: string) => {
+    try {
+      await api.unarchiveSession(targetId, sessionId);
+      await refreshSessions();
+    } catch (e) {
+      setBootError(String(e));
+    }
+  };
+
+  const handleSelectSession = (targetId: string, sessionId: string) => {
+    setSelectedTargetId(targetId);
+    setSelectedSessionId(sessionId);
+    setActiveTab("session");
+    setConnResult(null);
+    void ensureRuntimeLoaded(targetId, sessionId);
+  };
+
+  const handleDeleteSession = async (targetId: string, sessionId: string) => {
+    try {
+      sessionRunner.disposeSession(targetId, sessionId);
+      await api.deleteSession(targetId, sessionId);
+      const updated = await refreshSessions();
+      if (selectedTargetId === targetId && selectedSessionId === sessionId) {
+        const remaining = updated.filter((s) => s.target_id === targetId);
+        const nextSess = remaining[0]?.session_id ?? null;
+        setSelectedSessionId(nextSess);
+        if (nextSess) {
+          void ensureRuntimeLoaded(targetId, nextSess);
+        }
+      }
+    } catch (e) {
+      setBootError(String(e));
+    }
+  };
+
+  const handleTestConnection = async () => {
+    if (!selectedTarget || testingConn) return;
+    setTestingConn(true);
+    setConnResult(null);
+    try {
+      const res = await api.testTargetConnection(selectedTarget.id);
+      setConnResult({ targetId: selectedTarget.id, result: res });
+    } catch (e) {
+      setConnResult({
+        targetId: selectedTarget.id,
+        result: { ok: false, message: String(e), duration_ms: 0 },
+      });
+    } finally {
+      setTestingConn(false);
+    }
+  };
+
+  const handleSaveConfig = async (updated: KuroshConfig) => {
+    const saved = await api.updateConfig(updated);
+    setConfig(saved);
+  };
+
+  return (
+    <div className="app-shell">
+      <TargetSidebar
+        targets={targets}
+        sessionsByTarget={sessionsByTarget}
+        sessionStatuses={sessionStatuses}
+        selectedTargetId={selectedTargetId}
+        selectedSessionId={selectedSessionId}
+        config={config}
+        loading={loadingData}
+        onSelectTarget={handleSelectTarget}
+        onSelectSession={handleSelectSession}
+        onNewSession={(tid) => void handleNewSession(tid)}
+        onArchiveSession={(tid, sid) => void handleArchiveSession(tid, sid)}
+        onDeleteSession={(tid, sid) => void handleDeleteSession(tid, sid)}
+        onAddTarget={() => setTargetModalState({ open: true, editing: null })}
+        onEditTarget={(t) => setTargetModalState({ open: true, editing: t })}
+        onReload={() => void loadWorkspaceData()}
+        onOpenPlaybooks={() => setPlaybooksOpen(true)}
+        onOpenSettings={() => setSettingsOpen(true)}
+      />
+
+      <main className="main-area">
+        {bootError && (
+          <div className="conn-banner fail" role="alert">
+            <span>{bootError}</span>
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              onClick={() => setBootError(null)}
+            >
+              閉じる
+            </button>
+          </div>
+        )}
+
+        {!selectedTarget ? (
+          <div className="empty-state">
+            <Server size={36} color="var(--text-muted)" />
+            <h2>ターゲットを選択または追加してください</h2>
+            <p>
+              SSH サーバ・Kubernetes・Cloud Run をすべて同じ <strong>Target</strong>{" "}
+              として管理し、ターゲットごとに複数の調査・メンテナンスセッションを開いて切り替えられます。
+            </p>
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={() => setTargetModalState({ open: true, editing: null })}
+            >
+              <Plus size={15} /> 新しいターゲットを追加
+            </button>
+          </div>
+        ) : (
+          <>
+            <header className="workspace-header">
+              <div className="workspace-host-info">
+                <div style={{ minWidth: 0 }}>
+                  <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+                    {(() => {
+                      const m = TARGET_KIND_META[selectedTarget.kind];
+                      const Icon = m.Icon;
+                      return (
+                        <span className={m.pillClass}>
+                          <Icon size={11} /> {m.shortLabel}
+                        </span>
+                      );
+                    })()}
+                    <h1 className="workspace-host-title">
+                      {selectedTarget.display_name}
+                    </h1>
+                    {selectedTarget.env && (
+                      <span
+                        className={
+                          selectedTarget.env.toLowerCase() === "prod"
+                            ? "env-pill env-prod"
+                            : selectedTarget.env.toLowerCase() === "stg"
+                              ? "env-pill env-stg"
+                              : "env-pill"
+                        }
+                      >
+                        {selectedTarget.env}
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="workspace-host-sub" style={{ marginTop: "3px" }}>
+                    <span className="mono">{formatTargetAccess(selectedTarget)}</span>
+                    {selectedTarget.role && <span>· {selectedTarget.role}</span>}
+                    {selectedTarget.playbooks.length > 0 && (
+                      <span className="mono" style={{ color: "var(--text-muted)" }}>
+                        · playbooks: {selectedTarget.playbooks.join(", ")}
+                      </span>
+                    )}
+                  </div>
+
+                  {selectedTarget.related.length > 0 && (
+                    <div className="related-row" style={{ marginTop: "4px" }}>
+                      <span style={{ fontSize: "11px", color: "var(--text-muted)" }}>
+                        関連:
+                      </span>
+                      {selectedTarget.related.map((relId) => (
+                        <button
+                          key={relId}
+                          type="button"
+                          className="related-pill"
+                          onClick={() => {
+                            if (targets.some((t) => t.id === relId)) {
+                              handleSelectTarget(relId);
+                            }
+                          }}
+                        >
+                          → {relId}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              <div className="workspace-controls">
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  onClick={() => void handleTestConnection()}
+                  disabled={testingConn}
+                  title="アクセス疎通確認"
+                >
+                  {testingConn ? (
+                    <Loader2 size={13} className="spin" />
+                  ) : (
+                    <PlugZap size={13} />
+                  )}
+                  疎通確認
+                </button>
+
+                <div className="tab-bar" role="tablist">
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={activeTab === "session"}
+                    className={`tab-btn ${activeTab === "session" ? "active" : ""}`}
+                    onClick={() => setActiveTab("session")}
+                  >
+                    <MessageSquare size={14} />
+                    セッション
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={activeTab === "config"}
+                    className={`tab-btn ${activeTab === "config" ? "active" : ""}`}
+                    onClick={() => setActiveTab("config")}
+                  >
+                    <FileText size={14} />
+                    設定・知識
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={activeTab === "logs"}
+                    className={`tab-btn ${activeTab === "logs" ? "active" : ""}`}
+                    onClick={() => setActiveTab("logs")}
+                  >
+                    <ScrollText size={14} />
+                    監査ログ
+                  </button>
+                </div>
+              </div>
+            </header>
+
+            {connResult && connResult.targetId === selectedTarget.id && (
+              <div
+                className={`conn-banner ${connResult.result.ok ? "ok" : "fail"}`}
+              >
+                <span className="mono">
+                  {connResult.result.message} ({connResult.result.duration_ms}{" "}
+                  ms)
+                </span>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  onClick={() => setConnResult(null)}
+                >
+                  閉じる
+                </button>
+              </div>
+            )}
+
+            {activeTab === "session" && config && (
+              selectedSessionMeta ? (
+                <SessionWorkspace
+                  key={sessionKeyOf(selectedTarget.id, selectedSessionMeta.session_id)}
+                  target={selectedTarget}
+                  sessionMeta={selectedSessionMeta}
+                  config={config}
+                  runtime={sessionRunner.getRuntime(
+                    sessionKeyOf(selectedTarget.id, selectedSessionMeta.session_id)
+                  )}
+                  onRenameSession={async (newTitle) => {
+                    await api.renameSession(
+                      selectedTarget.id,
+                      selectedSessionMeta.session_id,
+                      newTitle
+                    );
+                    await refreshSessions();
+                  }}
+                  onArchiveSession={() =>
+                    handleArchiveSession(
+                      selectedTarget.id,
+                      selectedSessionMeta.session_id
+                    )
+                  }
+                  onUnarchiveSession={() =>
+                    handleUnarchiveSession(
+                      selectedTarget.id,
+                      selectedSessionMeta.session_id
+                    )
+                  }
+                  onTargetUpdated={async (updated) => {
+                    await loadWorkspaceData(updated.id);
+                  }}
+                />
+              ) : (
+                <div className="empty-state">
+                  <h2>
+                    <code className="mono">{selectedTarget.display_name}</code> のセッションを作成
+                  </h2>
+                  <p>
+                    インシデント調査や定期メンテナンスごとに個別のセッションを作成し、履歴・実行ログを追跡できます。
+                  </p>
+                  <div style={{ display: "flex", gap: "10px", marginTop: "4px" }}>
+                    <button
+                      type="button"
+                      className="btn btn-primary"
+                      onClick={() => void handleNewSession(selectedTarget.id)}
+                    >
+                      <MessageSquarePlus size={15} />
+                      新しいセッションを開始
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-ghost"
+                      onClick={() =>
+                        setTargetModalState({ open: true, editing: selectedTarget })
+                      }
+                    >
+                      <SlidersHorizontal size={14} />
+                      ターゲット設定を編集
+                    </button>
+                  </div>
+                </div>
+              )
+            )}
+
+            {activeTab === "config" && (
+              <TargetConfigPanel
+                target={selectedTarget}
+                onSaved={async (updated) => {
+                  await loadWorkspaceData(updated.id);
+                }}
+                onOpenFullModal={() =>
+                  setTargetModalState({ open: true, editing: selectedTarget })
+                }
+              />
+            )}
+
+            {activeTab === "logs" && (
+              <AuditLogViewer
+                targetId={selectedTarget.id}
+                initialSessionId={selectedSessionId}
+                onJumpToSession={handleSelectSession}
+              />
+            )}
+          </>
+        )}
+      </main>
+
+      <TargetModal
+        open={targetModalState.open}
+        editingTarget={targetModalState.editing}
+        allTargets={targets}
+        onClose={() => setTargetModalState({ open: false, editing: null })}
+        onSaved={async (saved) => {
+          await loadWorkspaceData(saved.id);
+        }}
+        onDeleted={async () => {
+          await loadWorkspaceData();
+        }}
+        onOpenPlaybooks={() => setPlaybooksOpen(true)}
+      />
+
+      <PlaybooksModal
+        open={playbooksOpen}
+        onClose={() => setPlaybooksOpen(false)}
+      />
+
+      {config && (
+        <SettingsModal
+          open={settingsOpen}
+          config={config}
+          appInfo={appInfo}
+          onClose={() => setSettingsOpen(false)}
+          onSave={handleSaveConfig}
+        />
+      )}
+    </div>
+  );
+}
+
+export default App;

@@ -1,0 +1,446 @@
+export type RiskLevel = "read_only" | "write";
+export type TargetKind =
+  | "ssh"
+  | "local"
+  | "k8s"
+  | "gcloud"
+  | "aws"
+  | "cloudflare"
+  | "cli";
+
+export type LlmProvider =
+  | "openai"
+  | "gemini"
+  | "anthropic"
+  | "openrouter"
+  | "groq"
+  | "deepseek"
+  | "ollama"
+  | "lmstudio"
+  | "custom";
+
+export interface AppInfo {
+  kurosh_dir: string;
+  config_path: string;
+  has_env_openai_key: boolean;
+  detected_env_keys?: string[];
+}
+
+export interface LlmConfig {
+  provider?: LlmProvider;
+  base_url: string;
+  api_key: string;
+  model: string;
+  temperature: number;
+  max_steps: number;
+}
+
+export interface SshConfig {
+  timeout_secs: number;
+  connect_timeout_secs: number;
+  max_output_chars: number;
+}
+
+export interface SafetyConfig {
+  readonly_whitelist: string[];
+  allow_sudo_readonly: boolean;
+  auto_snapshot_on_write?: boolean;
+}
+
+export interface WebFetchConfig {
+  enabled: boolean;
+  timeout_secs: number;
+  max_chars: number;
+}
+
+export interface PrivacyConfig {
+  mask_secrets: boolean;
+  compact_logs: boolean;
+  mask_emails: boolean;
+}
+
+export interface KuroshConfig {
+  llm: LlmConfig;
+  ssh: SshConfig;
+  safety: SafetyConfig;
+  web: WebFetchConfig;
+  privacy?: PrivacyConfig;
+}
+
+export interface TargetAccess {
+  ssh_alias?: string | null;
+  hostname?: string | null;
+  user?: string | null;
+  port?: number | null;
+  proxy_jump?: string | null;
+
+  kube_context?: string | null;
+  namespace?: string | null;
+  workload?: string | null;
+  container?: string | null;
+
+  // Local / Cloudflare / Generic CLI
+  working_dir?: string | null;
+  cli_binary?: string | null;
+
+  // GCP (`gcloud`)
+  gcp_project?: string | null;
+  gcp_region?: string | null;
+  service_name?: string | null;
+
+  // AWS (`aws`)
+  aws_profile?: string | null;
+  aws_region?: string | null;
+
+  // Cloudflare (`wrangler`)
+  cf_account_id?: string | null;
+
+  // Legacy optional fields
+  composer_env?: string | null;
+  pubsub_topic?: string | null;
+  pubsub_subscription?: string | null;
+  dataflow_job_prefix?: string | null;
+}
+
+export interface PlaybookRecord {
+  id: string;
+  title: string;
+  drivers: string[];
+  description: string;
+  readonly_prefixes: string[];
+  content: string;
+  path: string;
+  builtin: boolean;
+}
+
+export interface SavePlaybookInput {
+  id: string;
+  title: string;
+  drivers: string[];
+  description: string;
+  readonly_prefixes: string[];
+  content: string;
+}
+
+export interface TargetRecord {
+  id: string;
+  kind: TargetKind;
+  display_name: string;
+  env: string | null;
+  role: string | null;
+  services: string[];
+  tags: string[];
+  related: string[];
+  playbooks: string[];
+  access: TargetAccess;
+  lore_markdown: string;
+  path: string;
+  exists: boolean;
+  in_ssh_config: boolean;
+}
+
+export interface SaveTargetInput {
+  id: string;
+  kind: TargetKind;
+  display_name: string | null;
+  env: string | null;
+  role: string | null;
+  services: string[];
+  tags: string[];
+  related: string[];
+  playbooks: string[];
+  access: TargetAccess;
+  lore_markdown: string;
+}
+
+export interface HostSummary {
+  alias: string;
+  hostname: string | null;
+  user: string | null;
+  port: number | null;
+  proxy_jump: string | null;
+  in_ssh_config: boolean;
+  has_context: boolean;
+  context_path: string;
+  role_preview: string | null;
+}
+
+export interface KubeContextInfo {
+  name: string;
+  cluster: string | null;
+  namespace: string | null;
+  user: string | null;
+  is_current: boolean;
+}
+
+export interface CloudRunServiceInfo {
+  name: string;
+  region: string;
+  project: string;
+  url: string | null;
+  latest_revision: string | null;
+}
+
+export interface ChatMessage {
+  role: "user" | "assistant" | "system";
+  content: string;
+}
+
+export interface SafetyAssessment {
+  effective_risk: RiskLevel;
+  llm_risk: RiskLevel;
+  escalated: boolean;
+  reason: string;
+}
+
+export interface BlastRadius {
+  downtime?: string | null;
+  scope?: string | null;
+  reversible?: boolean | null;
+}
+
+export interface PlannedCommand {
+  command: string;
+  purpose: string;
+  risk_level: RiskLevel;
+  impact: string | null;
+  rollback_hint: string | null;
+  blast_radius?: BlastRadius | null;
+  safety: SafetyAssessment;
+}
+
+export interface PlannedWebFetch {
+  url: string;
+  purpose: string;
+}
+
+export type PlanStepStatus =
+  | "pending"
+  | "in_progress"
+  | "done"
+  | "blocked"
+  | "skipped";
+
+export interface PlanStep {
+  title: string;
+  status: PlanStepStatus;
+  detail?: string | null;
+}
+
+export interface AgentPlan {
+  thought: string;
+  status: "need_commands" | "done" | string;
+  summary: string;
+  risk_level: RiskLevel;
+  commands: PlannedCommand[];
+  web_fetches?: PlannedWebFetch[];
+  plan_steps?: PlanStep[];
+  rollback_hint: string | null;
+  raw_response: string;
+}
+
+export interface WebFetchResult {
+  url: string;
+  final_url: string;
+  title: string | null;
+  content_type: string;
+  status_code: number;
+  content: string;
+  truncated: boolean;
+  duration_ms: number;
+}
+
+export interface FilterStats {
+  masked_secrets: number;
+  deduplicated_lines: number;
+  collapsed_trace_lines: number;
+}
+
+export interface SnapshotChange {
+  key: string;
+  before: string;
+  after: string;
+  severity: "info" | "warn" | "danger" | string;
+}
+
+export interface SnapshotDiff {
+  captured: boolean;
+  summary: string;
+  has_regression: boolean;
+  changes: SnapshotChange[];
+  pre_raw: string;
+  post_raw: string;
+}
+
+export interface DiffLine {
+  kind: "same" | "add" | "del" | string;
+  text: string;
+}
+
+export interface RunbookProposal {
+  has_changes: boolean;
+  rationale: string;
+  highlights: string[];
+  current_markdown: string;
+  proposed_markdown: string;
+  diff: DiffLine[];
+}
+
+export type ReportStyle = "standard" | "incident" | "brief";
+
+export interface SessionReport {
+  suggested_filename: string;
+  default_path: string;
+  markdown: string;
+  source_command_count: number;
+  source_event_count: number;
+}
+
+export interface SshExecutionResult {
+  command: string;
+  stdout: string;
+  stderr: string;
+  exit_code: number | null;
+  timed_out: boolean;
+  duration_ms: number;
+  llm_output: string;
+  truncated: boolean;
+  filter_stats?: FilterStats | null;
+  snapshot_diff?: SnapshotDiff | null;
+}
+
+export interface ConnectionTestResult {
+  ok: boolean;
+  message: string;
+  duration_ms: number;
+}
+
+export interface LlmTestResult {
+  ok: boolean;
+  message: string;
+  reply_preview: string | null;
+  duration_ms: number;
+  endpoint: string;
+}
+
+export interface SessionSummary {
+  session_id: string;
+  target_id: string;
+  title: string;
+  created_at: string;
+  updated_at: string;
+  entry_count: number;
+  command_count: number;
+  bytes: number;
+  path: string;
+  archived: boolean;
+  archived_at?: string | null;
+}
+
+export interface SessionLogEntry {
+  timestamp: string;
+  target_id: string;
+  session_id: string;
+  kind: string;
+  payload: Record<string, unknown>;
+}
+
+export type ApprovalMode = "auto_readonly" | "approved" | "edited_and_approved";
+
+export type CommandCardState =
+  | "running"
+  | "pending_approval"
+  | "completed"
+  | "skipped"
+  | "error";
+
+export interface CommandTimelineItem {
+  id: string;
+  kind: "command";
+  planned: PlannedCommand;
+  executedCommand: string;
+  state: CommandCardState;
+  approvalMode?: ApprovalMode;
+  result?: SshExecutionResult;
+  errorMessage?: string;
+}
+
+export interface UserTimelineItem {
+  id: string;
+  kind: "user";
+  text: string;
+  timestamp: string;
+}
+
+export interface AssistantTimelineItem {
+  id: string;
+  kind: "assistant";
+  thought: string;
+  summary: string;
+  riskLevel: RiskLevel;
+  rollbackHint: string | null;
+  isFinal: boolean;
+  timestamp: string;
+}
+
+export interface SystemNoticeItem {
+  id: string;
+  kind: "notice";
+  tone: "info" | "error" | "warn";
+  text: string;
+  timestamp: string;
+  action?: "continue_steps";
+}
+
+export interface HumanCommandTimelineItem {
+  id: string;
+  kind: "human_command";
+  requestedCommand: string;
+  executedCommand: string;
+  state: "running" | "completed" | "error";
+  shareWithAi: boolean;
+  result?: SshExecutionResult;
+  errorMessage?: string;
+  timestamp: string;
+}
+
+export interface WebFetchTimelineItem {
+  id: string;
+  kind: "web_fetch";
+  url: string;
+  purpose: string;
+  initiatedByLlm: boolean;
+  state: "fetching" | "completed" | "error";
+  result?: WebFetchResult;
+  errorMessage?: string;
+  timestamp: string;
+}
+
+export type TimelineItem =
+  | UserTimelineItem
+  | AssistantTimelineItem
+  | CommandTimelineItem
+  | HumanCommandTimelineItem
+  | WebFetchTimelineItem
+  | SystemNoticeItem;
+
+export type SessionRunStatus =
+  | "idle"
+  | "running"
+  | "waiting_approval"
+  | "paused_max_steps";
+
+export type ApprovalDecision =
+  | { action: "approve"; command: string; edited: boolean; sudoPassword?: string }
+  | { action: "skip" };
+
+export interface SessionRuntimeState {
+  loaded: boolean;
+  timeline: TimelineItem[];
+  history: ChatMessage[];
+  planSteps: PlanStep[];
+  runStatus: SessionRunStatus;
+  statusLabel: string | null;
+  pendingApprovalId: string | null;
+  runningHuman: boolean;
+}

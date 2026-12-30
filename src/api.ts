@@ -1,0 +1,183 @@
+import { invoke } from "@tauri-apps/api/core";
+import type {
+  AgentPlan,
+  AppInfo,
+  ApprovalMode,
+  ChatMessage,
+  CloudRunServiceInfo,
+  ConnectionTestResult,
+  HostSummary,
+  KubeContextInfo,
+  KuroshConfig,
+  LlmProvider,
+  LlmTestResult,
+  PlaybookRecord,
+  ReportStyle,
+  RiskLevel,
+  RunbookProposal,
+  SafetyAssessment,
+  SavePlaybookInput,
+  SaveTargetInput,
+  SessionLogEntry,
+  SessionReport,
+  SessionSummary,
+  SshExecutionResult,
+  TargetRecord,
+  WebFetchResult,
+} from "./types";
+
+export const api = {
+  getAppInfo: () => invoke<AppInfo>("get_app_info"),
+  getConfig: () => invoke<KuroshConfig>("get_config"),
+  updateConfig: (newConfig: KuroshConfig) =>
+    invoke<KuroshConfig>("update_config", { newConfig }),
+  fetchLlmModels: (provider: LlmProvider, baseUrl: string, apiKey: string) =>
+    invoke<string[]>("fetch_llm_models", { provider, baseUrl, apiKey }),
+  testLlmConnection: (
+    provider: LlmProvider,
+    baseUrl: string,
+    apiKey: string,
+    model: string
+  ) =>
+    invoke<LlmTestResult>("test_llm_connection", {
+      provider,
+      baseUrl,
+      apiKey,
+      model,
+    }),
+
+  listTargets: () => invoke<TargetRecord[]>("list_targets"),
+  getTarget: (targetId: string) => invoke<TargetRecord>("get_target", { targetId }),
+  saveTarget: (input: SaveTargetInput) => invoke<TargetRecord>("save_target", { input }),
+  deleteTarget: (targetId: string) => invoke<void>("delete_target", { targetId }),
+
+  listPlaybooks: () => invoke<PlaybookRecord[]>("list_playbooks"),
+  savePlaybook: (input: SavePlaybookInput) =>
+    invoke<PlaybookRecord>("save_playbook", { input }),
+  deletePlaybook: (playbookId: string) =>
+    invoke<void>("delete_playbook", { playbookId }),
+
+  discoverSshHosts: () => invoke<HostSummary[]>("discover_ssh_hosts"),
+  discoverKubeContexts: () => invoke<KubeContextInfo[]>("discover_kube_contexts"),
+  discoverCloudrunServices: (project?: string, region?: string) =>
+    invoke<CloudRunServiceInfo[]>("discover_cloudrun_services", {
+      project: project || null,
+      region: region || null,
+    }),
+
+  testTargetConnection: (targetId: string) =>
+    invoke<ConnectionTestResult>("test_target_connection", { targetId }),
+  checkCommandSafety: (targetId: string, command: string, llmRisk: RiskLevel) =>
+    invoke<SafetyAssessment>("check_command_safety", { targetId, command, llmRisk }),
+
+  createSession: (targetId: string, title?: string) =>
+    invoke<SessionSummary>("create_session", {
+      targetId,
+      title: title ?? null,
+    }),
+  listSessions: (targetId?: string) =>
+    invoke<SessionSummary[]>("list_sessions", { targetId: targetId ?? null }),
+  readSessionEntries: (targetId: string, sessionId: string) =>
+    invoke<SessionLogEntry[]>("read_session_entries", { targetId, sessionId }),
+  renameSession: (targetId: string, sessionId: string, title: string) =>
+    invoke<SessionSummary>("rename_session", { targetId, sessionId, title }),
+  archiveSession: (targetId: string, sessionId: string) =>
+    invoke<SessionSummary>("archive_session", { targetId, sessionId }),
+  unarchiveSession: (targetId: string, sessionId: string) =>
+    invoke<SessionSummary>("unarchive_session", { targetId, sessionId }),
+  deleteSession: (targetId: string, sessionId: string) =>
+    invoke<void>("delete_session", { targetId, sessionId }),
+
+  logUserPrompt: (targetId: string, sessionId: string, prompt: string) =>
+    invoke<void>("log_user_prompt", { targetId, sessionId, prompt }),
+  planNextStep: (targetId: string, sessionId: string, history: ChatMessage[]) =>
+    invoke<AgentPlan>("plan_next_step", { targetId, sessionId, history }),
+  executeTargetCommand: (params: {
+    targetId: string;
+    sessionId: string;
+    command: string;
+    approvalMode: ApprovalMode;
+    originalCommand?: string;
+    purpose?: string;
+    impact?: string | null;
+    rollbackHint?: string | null;
+    sudoPassword?: string;
+  }) =>
+    invoke<SshExecutionResult>("execute_target_command", {
+      targetId: params.targetId,
+      sessionId: params.sessionId,
+      command: params.command,
+      approvalMode: params.approvalMode,
+      originalCommand: params.originalCommand ?? null,
+      purpose: params.purpose ?? null,
+      impact: params.impact ?? null,
+      rollbackHint: params.rollbackHint ?? null,
+      sudoPassword: params.sudoPassword || null,
+    }),
+  executeHumanCommand: (params: {
+    targetId: string;
+    sessionId: string;
+    command: string;
+    shareWithAi: boolean;
+    sudoPassword?: string;
+  }) =>
+    invoke<SshExecutionResult>("execute_human_command", {
+      targetId: params.targetId,
+      sessionId: params.sessionId,
+      command: params.command,
+      shareWithAi: params.shareWithAi,
+      sudoPassword: params.sudoPassword || null,
+    }),
+  fetchWebPage: (params: {
+    targetId: string;
+    sessionId: string;
+    url: string;
+    purpose?: string;
+    initiatedByLlm: boolean;
+  }) =>
+    invoke<WebFetchResult>("fetch_web_page", {
+      targetId: params.targetId,
+      sessionId: params.sessionId,
+      url: params.url,
+      purpose: params.purpose ?? null,
+      initiatedByLlm: params.initiatedByLlm,
+    }),
+  proposeRunbookUpdate: (targetId: string, sessionId: string) =>
+    invoke<RunbookProposal>("propose_runbook_update", { targetId, sessionId }),
+  applyRunbookUpdate: (targetId: string, loreMarkdown: string) =>
+    invoke<TargetRecord>("apply_runbook_update", { targetId, loreMarkdown }),
+  generateSessionReport: (params: {
+    targetId: string;
+    sessionId: string;
+    style: ReportStyle;
+    extraInstruction?: string;
+  }) =>
+    invoke<SessionReport>("generate_session_report", {
+      targetId: params.targetId,
+      sessionId: params.sessionId,
+      style: params.style,
+      extraInstruction: params.extraInstruction?.trim() || null,
+    }),
+  saveSessionReport: (path: string, markdown: string) =>
+    invoke<string>("save_session_report", { path, markdown }),
+  openInLocalTerminal: (targetId: string, command: string) =>
+    invoke<string>("open_in_local_terminal", { targetId, command }),
+  revealInFileManager: (path: string) =>
+    invoke<void>("reveal_in_file_manager", { path }),
+  recordSkippedCommand: (params: {
+    targetId: string;
+    sessionId: string;
+    command: string;
+    purpose?: string;
+    impact?: string | null;
+    rollbackHint?: string | null;
+  }) =>
+    invoke<void>("record_skipped_command", {
+      targetId: params.targetId,
+      sessionId: params.sessionId,
+      command: params.command,
+      purpose: params.purpose ?? null,
+      impact: params.impact ?? null,
+      rollbackHint: params.rollbackHint ?? null,
+    }),
+};
