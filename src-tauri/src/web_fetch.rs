@@ -117,7 +117,11 @@ pub async fn fetch_url(
     let client = Client::builder()
         .timeout(Duration::from_secs(cfg.timeout_secs.max(3)))
         .redirect(reqwest::redirect::Policy::limited(5))
-        .user_agent("Kurosh/0.1 (Local SRE Assistant; +https://github.com/blue1st/kurosh)")
+        .user_agent(concat!(
+            "Kurosh/",
+            env!("CARGO_PKG_VERSION"),
+            " (Local SRE Assistant; +https://github.com/blue1st/kurosh)"
+        ))
         .build()
         .map_err(|e| format!("Failed to initialize HTTP client: {e}"))?;
 

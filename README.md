@@ -148,11 +148,28 @@ cargo test --manifest-path src-tauri/Cargo.toml --lib
 
 # 本番アプリバンドル作成
 npm run tauri build
+
+# ローカルのビルド生成物（dist / src-tauri/target）を削除して容量を解放
+npm run clean
 ```
 
-### リリース・Homebrew Tap 自動更新
+### リリース・バージョン管理（`release-it`）
 
-`v*` タグ（例: `v0.1.0`）を push すると、GitHub Actions (`.github/workflows/release.yml`) が以下を自動実行します:
+`release-it` でバージョン更新・同期・タグ付け・push を一括実行できます（`package.json` / `package-lock.json` / `src-tauri/tauri.conf.json` / `src-tauri/Cargo.toml` / `src-tauri/Cargo.lock` が自動同期されます）：
+
+```bash
+# 対話形式でバージョン選択してリリース
+npm run release
+
+# patch / minor / major を直接指定してリリース
+npm run release:patch
+npm run release:minor
+
+# 変更を反映せずに動作確認のみ行う（Dry Run）
+npm run release:dry
+```
+
+`v*` タグが push されると、GitHub Actions (`.github/workflows/release.yml`) が以下を自動実行します:
 
 1. macOS Universal DMG のビルドとユニットテスト実行
 2. GitHub Release の作成および DMG アセットの公開
