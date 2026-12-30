@@ -23,6 +23,7 @@ import {
 } from "lucide-react";
 import { api } from "./api";
 import { AuditLogViewer } from "./components/AuditLogViewer";
+import { OnboardingModal } from "./components/OnboardingModal";
 import { PlaybooksModal } from "./components/PlaybooksModal";
 import { SessionWorkspace } from "./components/SessionWorkspace";
 import { SettingsModal } from "./components/SettingsModal";
@@ -58,6 +59,7 @@ export function App() {
 
   const [loadingData, setLoadingData] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [onboardingOpen, setOnboardingOpen] = useState(false);
   const [playbooksOpen, setPlaybooksOpen] = useState(false);
   const [targetModalState, setTargetModalState] = useState<{
     open: boolean;
@@ -184,6 +186,9 @@ export function App() {
       .then(([info, cfg]) => {
         setAppInfo(info);
         setConfig(cfg);
+        if (cfg.onboarding_completed === false) {
+          setOnboardingOpen(true);
+        }
       })
       .catch((e) => setBootError(String(e)));
 
@@ -702,6 +707,16 @@ export function App() {
       />
 
       {config && (
+        <OnboardingModal
+          open={onboardingOpen}
+          config={config}
+          appInfo={appInfo}
+          onClose={() => setOnboardingOpen(false)}
+          onComplete={handleSaveConfig}
+        />
+      )}
+
+      {config && (
         <SettingsModal
           open={settingsOpen}
           config={config}
@@ -713,6 +728,7 @@ export function App() {
               setUpdateBannerClosed(false);
             }
           }}
+          onOpenOnboarding={() => setOnboardingOpen(true)}
           onClose={() => setSettingsOpen(false)}
           onSave={handleSaveConfig}
         />

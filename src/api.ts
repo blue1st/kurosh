@@ -6,11 +6,13 @@ import type {
   ChatMessage,
   CloudRunServiceInfo,
   ConnectionTestResult,
+  EnvironmentReadiness,
   HostSummary,
   KubeContextInfo,
   KuroshConfig,
   LlmProvider,
   LlmTestResult,
+  MacosPrivacyPane,
   PlaybookRecord,
   ReportStyle,
   RiskLevel,
@@ -33,6 +35,10 @@ export const api = {
     invoke<UpdateCheckResult>("check_for_updates", { force }),
   dismissUpdateVersion: (version: string) =>
     invoke<void>("dismiss_update_version", { version }),
+  checkEnvironmentReadiness: () =>
+    invoke<EnvironmentReadiness>("check_environment_readiness"),
+  openMacosPrivacyPane: (pane: MacosPrivacyPane) =>
+    invoke<void>("open_macos_privacy_pane", { pane }),
   getConfig: () => invoke<KuroshConfig>("get_config"),
   updateConfig: (newConfig: KuroshConfig) =>
     invoke<KuroshConfig>("update_config", { newConfig }),

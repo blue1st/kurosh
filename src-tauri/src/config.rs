@@ -16,6 +16,10 @@ pub struct KuroshConfig {
     pub privacy: PrivacyConfig,
     #[serde(default)]
     pub updates: UpdateConfig,
+    /// Defaults to `true` when deserializing existing configs created before onboarding existed.
+    /// Fresh installations initialized via `KuroshConfig::default()` start with `false`.
+    #[serde(default = "default_true")]
+    pub onboarding_completed: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -382,6 +386,7 @@ impl Default for KuroshConfig {
             web: WebFetchConfig::default(),
             privacy: PrivacyConfig::default(),
             updates: UpdateConfig::default(),
+            onboarding_completed: false,
         }
     }
 }
@@ -459,4 +464,23 @@ pub fn save_config(cfg: &KuroshConfig) -> Result<(), String> {
         serde_yaml::to_string(cfg).map_err(|e| format!("Failed to serialize config: {e}"))?;
     fs::write(&path, yaml).map_err(|e| format!("Failed to write {}: {e}", path.display()))?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn onboarding_defaults_false_for_fresh_config_and_true_for_legacy_yaml() {
+        let fresh = KuroshConfig::default();
+        assert!(!fresh.onboarding_completed);
+
+        let serialized = serde_yaml::to_string(&fresh).unwrap();
+        let roundtrip: KuroshConfig = serde_yaml::from_str(&serialized).unwrap();
+        assert!(!roundtrip.onboarding_completed);
+
+        let legacy_yaml = "llm:\n  model: gpt-4o-mini\n";
+        let legacy: KuroshConfig = serde_yaml::from_str(legacy_yaml).unwrap();
+        assert!(legacy.onboarding_completed);
+    }
 }

@@ -4,6 +4,7 @@ mod executor;
 mod hosts;
 mod llm;
 mod log_filter;
+mod onboarding;
 mod playbooks;
 mod report;
 mod runbook;
@@ -19,6 +20,7 @@ mod web_fetch;
 use config::{KuroshConfig, LlmProvider};
 use discovery::{CloudRunServiceInfo, KubeContextInfo};
 use llm::{AgentPlan, ChatMessage, LlmTestResult};
+use onboarding::EnvironmentReadiness;
 use playbooks::{PlaybookRecord, SavePlaybookInput};
 use report::SessionReport;
 use runbook::RunbookProposal;
@@ -64,6 +66,16 @@ async fn check_for_updates(force: Option<bool>) -> Result<UpdateCheckResult, Str
 #[tauri::command]
 fn dismiss_update_version(version: String) -> Result<(), String> {
     updater::dismiss_version(&version)
+}
+
+#[tauri::command]
+fn check_environment_readiness() -> EnvironmentReadiness {
+    onboarding::check_environment_readiness()
+}
+
+#[tauri::command]
+fn open_macos_privacy_pane(pane: String) -> Result<(), String> {
+    onboarding::open_macos_privacy_pane(&pane)
 }
 
 #[tauri::command]
@@ -568,6 +580,8 @@ pub fn run() {
             get_app_info,
             check_for_updates,
             dismiss_update_version,
+            check_environment_readiness,
+            open_macos_privacy_pane,
             get_config,
             update_config,
             fetch_llm_models,

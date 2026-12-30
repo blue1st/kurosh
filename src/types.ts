@@ -46,6 +46,29 @@ export interface UpdateCheckResult {
   last_checked_at: string | null;
 }
 
+export interface CliToolStatus {
+  name: string;
+  available: boolean;
+  path: string | null;
+}
+
+export interface EnvironmentReadiness {
+  platform: string;
+  os_version: string | null;
+  ssh_config_exists: boolean;
+  ssh_host_count: number;
+  ssh_agent_running: boolean;
+  cli_tools: CliToolStatus[];
+  app_bundle_path: string | null;
+  has_quarantine_xattr: boolean;
+}
+
+export type MacosPrivacyPane =
+  | "local_network"
+  | "automation"
+  | "full_disk_access"
+  | "security";
+
 export interface LlmConfig {
   provider?: LlmProvider;
   base_url: string;
@@ -86,6 +109,7 @@ export interface KuroshConfig {
   web: WebFetchConfig;
   privacy?: PrivacyConfig;
   updates?: UpdateConfig;
+  onboarding_completed?: boolean;
 }
 
 export interface TargetAccess {
