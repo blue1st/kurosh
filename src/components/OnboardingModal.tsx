@@ -140,8 +140,14 @@ export function OnboardingModal({
       llm: {
         ...prev.llm,
         provider,
-        base_url: preset.base_url,
-        model: preset.model,
+        base_url:
+          provider === "custom" && prev.llm.base_url.trim()
+            ? prev.llm.base_url
+            : preset.base_url,
+        model:
+          provider === "custom" && prev.llm.model.trim()
+            ? prev.llm.model
+            : preset.model,
       },
     }));
   };

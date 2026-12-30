@@ -313,29 +313,57 @@ pub fn extract_openai_text(body_text: &str) -> Result<String, String> {
         format!("OpenAI 互換レスポンスの解析に失敗: {e} — {snippet}")
     })?;
 
-    let content = val
+    let Some(choice) = val
         .get("choices")
         .and_then(|c| c.as_array())
         .and_then(|arr| arr.first())
-        .and_then(|choice| choice.get("message"))
-        .and_then(|msg| msg.get("content"));
+    else {
+        return Err("LLM returned no choices".to_string());
+    };
+
+    let msg = choice.get("message");
+    let content = msg.and_then(|m| m.get("content"));
 
     match content {
-        Some(Value::String(s)) if !s.trim().is_empty() => Ok(s.clone()),
+        Some(Value::String(s)) if !s.trim().is_empty() => return Ok(s.clone()),
         Some(Value::Array(parts)) => {
             let joined: String = parts
                 .iter()
                 .filter_map(|p| p.get("text").and_then(|t| t.as_str()))
                 .collect::<Vec<_>>()
                 .join("");
-            if joined.trim().is_empty() {
-                Err("LLM returned empty content".to_string())
-            } else {
-                Ok(joined)
+            if !joined.trim().is_empty() {
+                return Ok(joined);
             }
         }
-        _ => Err("LLM returned no choices or empty content".to_string()),
+        _ => {}
     }
+
+    let finish_reason = choice
+        .get("finish_reason")
+        .and_then(|r| r.as_str())
+        .map(str::trim)
+        .filter(|r| !r.is_empty());
+
+    let has_reasoning = msg
+        .and_then(|m| m.get("reasoning_content").or_else(|| m.get("reasoning")))
+        .and_then(|v| v.as_str())
+        .is_some_and(|s| !s.trim().is_empty());
+
+    if has_reasoning && finish_reason == Some("length") {
+        return Err(
+            "LLM reached token limit during reasoning before producing final content (finish_reason=length)"
+                .to_string(),
+        );
+    }
+
+    if let Some(reason) = finish_reason {
+        return Err(format!(
+            "LLM returned empty content (finish_reason={reason})"
+        ));
+    }
+
+    Err("LLM returned empty content".to_string())
 }
 
 pub fn extract_gemini_text(body_text: &str) -> Result<String, String> {
@@ -735,15 +763,21 @@ pub async fn test_connection(
             content: "Reply with OK.".to_string(),
         }],
         Some(0.0),
-        Some(32),
-        20,
+        None,
+        30,
     )
     .await;
 
     let duration_ms = start.elapsed().as_millis() as u64;
     match res {
         Ok(reply) => {
-            let preview = Some(reply.trim().chars().take(80).collect::<String>())
+            let (_, cleaned) = strip_think_tags(&reply);
+            let preview_src = if cleaned.trim().is_empty() {
+                reply.trim()
+            } else {
+                cleaned.trim()
+            };
+            let preview = Some(preview_src.chars().take(80).collect::<String>())
                 .filter(|s| !s.is_empty());
             Ok(LlmTestResult {
                 ok: true,
@@ -1486,6 +1520,41 @@ mod tests {
         assert_eq!(
             extract_anthropic_text(anthropic_json).unwrap(),
             "Hello from Claude"
+        );
+    }
+
+    #[test]
+    fn parses_openai_responses_and_reports_reasoning_truncation() {
+        let normal_with_reasoning = r#"{
+          "choices": [{
+            "message": {
+              "role": "assistant",
+              "reasoning_content": "The user asks to reply with OK.",
+              "content": "OK"
+            },
+            "finish_reason": "stop"
+          }]
+        }"#;
+        assert_eq!(extract_openai_text(normal_with_reasoning).unwrap(), "OK");
+
+        let truncated_reasoning = r#"{
+          "choices": [{
+            "message": {
+              "role": "assistant",
+              "reasoning_content": "Thinking about OK...",
+              "content": ""
+            },
+            "finish_reason": "length"
+          }]
+        }"#;
+        let err = extract_openai_text(truncated_reasoning).unwrap_err();
+        assert!(err.contains("token limit during reasoning"));
+        assert!(err.contains("finish_reason=length"));
+
+        let no_choices = r#"{"choices":[]}"#;
+        assert_eq!(
+            extract_openai_text(no_choices).unwrap_err(),
+            "LLM returned no choices"
         );
     }
 

@@ -162,6 +162,35 @@ impl LlmProvider {
         }
         String::new()
     }
+
+    pub fn infer_from_base_url(base_url: &str) -> Self {
+        let u = base_url.trim().to_ascii_lowercase();
+        if u.is_empty() || u.contains("api.openai.com") {
+            return LlmProvider::Openai;
+        }
+        if u.contains("generativelanguage.googleapis.com") {
+            return LlmProvider::Gemini;
+        }
+        if u.contains("api.anthropic.com") {
+            return LlmProvider::Anthropic;
+        }
+        if u.contains("openrouter.ai") {
+            return LlmProvider::Openrouter;
+        }
+        if u.contains("api.groq.com") {
+            return LlmProvider::Groq;
+        }
+        if u.contains("api.deepseek.com") {
+            return LlmProvider::Deepseek;
+        }
+        if u.contains("localhost:11434") || u.contains("127.0.0.1:11434") {
+            return LlmProvider::Ollama;
+        }
+        if u.contains("localhost:1234") || u.contains("127.0.0.1:1234") {
+            return LlmProvider::Lmstudio;
+        }
+        LlmProvider::Custom
+    }
 }
 
 pub fn detected_env_api_keys() -> Vec<String> {
@@ -185,7 +214,24 @@ pub fn detected_env_api_keys() -> Vec<String> {
         .collect()
 }
 
+#[derive(Debug, Clone, Deserialize)]
+struct RawLlmConfig {
+    #[serde(default)]
+    provider: Option<LlmProvider>,
+    #[serde(default = "default_base_url")]
+    base_url: String,
+    #[serde(default)]
+    api_key: String,
+    #[serde(default = "default_model")]
+    model: String,
+    #[serde(default = "default_temperature")]
+    temperature: f32,
+    #[serde(default = "default_max_steps")]
+    max_steps: usize,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(from = "RawLlmConfig")]
 pub struct LlmConfig {
     #[serde(default)]
     pub provider: LlmProvider,
@@ -199,6 +245,22 @@ pub struct LlmConfig {
     pub temperature: f32,
     #[serde(default = "default_max_steps")]
     pub max_steps: usize,
+}
+
+impl From<RawLlmConfig> for LlmConfig {
+    fn from(raw: RawLlmConfig) -> Self {
+        let provider = raw
+            .provider
+            .unwrap_or_else(|| LlmProvider::infer_from_base_url(&raw.base_url));
+        Self {
+            provider,
+            base_url: raw.base_url,
+            api_key: raw.api_key,
+            model: raw.model,
+            temperature: raw.temperature,
+            max_steps: raw.max_steps,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -551,5 +613,25 @@ mod tests {
         let legacy_yaml = "llm:\n  model: gpt-4o-mini\n";
         let legacy: KuroshConfig = serde_yaml::from_str(legacy_yaml).unwrap();
         assert!(legacy.onboarding_completed);
+    }
+
+    #[test]
+    fn infers_provider_from_base_url_when_missing_in_yaml() {
+        let custom_yaml = "llm:\n  base_url: http://inkling.local/v1\n  model: inkling-2-mini\n";
+        let custom_cfg: KuroshConfig = serde_yaml::from_str(custom_yaml).unwrap();
+        assert_eq!(custom_cfg.llm.provider, LlmProvider::Custom);
+
+        let ollama_yaml = "llm:\n  base_url: http://localhost:11434/v1\n";
+        let ollama_cfg: KuroshConfig = serde_yaml::from_str(ollama_yaml).unwrap();
+        assert_eq!(ollama_cfg.llm.provider, LlmProvider::Ollama);
+
+        let lmstudio_yaml = "llm:\n  base_url: http://127.0.0.1:1234/v1\n";
+        let lmstudio_cfg: KuroshConfig = serde_yaml::from_str(lmstudio_yaml).unwrap();
+        assert_eq!(lmstudio_cfg.llm.provider, LlmProvider::Lmstudio);
+
+        let explicit_yaml =
+            "llm:\n  provider: openai\n  base_url: http://inkling.local/v1\n";
+        let explicit_cfg: KuroshConfig = serde_yaml::from_str(explicit_yaml).unwrap();
+        assert_eq!(explicit_cfg.llm.provider, LlmProvider::Openai);
     }
 }

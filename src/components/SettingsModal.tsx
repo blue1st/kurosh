@@ -423,8 +423,14 @@ export function SettingsModal({
                         llm: {
                           ...prev.llm,
                           provider: p.provider,
-                          base_url: p.base_url,
-                          model: p.model,
+                          base_url:
+                            p.provider === "custom" && prev.llm.base_url.trim()
+                              ? prev.llm.base_url
+                              : p.base_url,
+                          model:
+                            p.provider === "custom" && prev.llm.model.trim()
+                              ? prev.llm.model
+                              : p.model,
                         },
                       }));
                       setFetchedModels([]);
