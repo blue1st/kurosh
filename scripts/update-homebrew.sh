@@ -6,7 +6,7 @@ set -euo pipefail
 #   HOMEBREW_TAP_TOKEN: GitHub App installation token or PAT with write access to blue1st/homebrew-taps
 # Optional environment variables:
 #   APP_VERSION: Version string (e.g. "0.1.0" or "v0.1.0"). Defaults to package.json version.
-#   DMG_DIR: Directory to search for the built universal DMG. Defaults to current directory.
+#   DMG_DIR: Directory to search for the built Apple Silicon DMG. Defaults to current directory.
 
 TAP_REPO="blue1st/homebrew-taps"
 CASK_NAME="kurosh"
@@ -26,7 +26,7 @@ fi
 
 echo "Updating Homebrew Cask '${CASK_NAME}' to version ${VERSION}..."
 
-DMG_FILE="$(find "${DMG_DIR}" -maxdepth 2 -name "*_universal.dmg" -print -quit)"
+DMG_FILE="$(find "${DMG_DIR}" -maxdepth 2 -name "*_aarch64.dmg" -print -quit)"
 if [[ -z "${DMG_FILE}" ]]; then
   DMG_FILE="$(find "${DMG_DIR}" -maxdepth 2 -name "*.dmg" -print -quit)"
 fi
@@ -63,6 +63,7 @@ cask "${CASK_NAME}" do
   desc "Local-first, safety-guarded infrastructure maintenance workspace for SSH, Kubernetes, GCP, AWS, and Cloudflare"
   homepage "https://github.com/blue1st/kurosh"
 
+  depends_on arch: :arm64
   depends_on macos: :monterey
 
   app "Kurosh.app"

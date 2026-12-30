@@ -64,7 +64,7 @@
 
 ---
 
-## インストール（macOS）
+## インストール（macOS / Apple Silicon）
 
 ### Homebrew Cask（推奨）
 
@@ -81,7 +81,7 @@ brew upgrade --cask kurosh
 
 ### GitHub Releases から直接ダウンロード
 
-[Releases](https://github.com/blue1st/kurosh/releases) ページから Universal macOS 向け `.dmg` をダウンロードし、`Kurosh.app` を `Applications` フォルダへコピーしてください。
+[Releases](https://github.com/blue1st/kurosh/releases) ページから Apple Silicon（`aarch64`）macOS 向け `.dmg` をダウンロードし、`Kurosh.app` を `Applications` フォルダへコピーしてください。
 
 > **macOS Gatekeeper に関する注意**
 > 本アプリは現在 Apple 公証（Notarization）を行っていません。初回起動時に「開発元を確認できないため開けません」と表示された場合は、以下を実行してください:
@@ -128,8 +128,7 @@ brew upgrade --cask kurosh
 ### 前提条件
 
 - Node.js (LTS)
-- Rust toolchain (`rustup` / `cargo`)
-- macOS で Universal ビルドを行う場合: `rustup target add aarch64-apple-darwin x86_64-apple-darwin`
+- Rust toolchain (`rustup` / `cargo`, Apple Silicon ターゲット `aarch64-apple-darwin`)
 
 ### コマンド
 
@@ -171,7 +170,7 @@ npm run release:dry
 
 `v*` タグが push されると、GitHub Actions (`.github/workflows/release.yml`) が以下を自動実行します:
 
-1. macOS Universal DMG のビルドとユニットテスト実行
+1. macOS（Apple Silicon / `aarch64`）DMG のビルドとユニットテスト実行
 2. GitHub Release の作成および DMG アセットの公開
 3. `blue1st/homebrew-taps` の `Casks/kurosh.rb` 自動更新（リポジトリの Variables に `TAP_APP_ID`、Secrets に `TAP_APP_PRIVATE_KEY` が設定されている場合）
 
