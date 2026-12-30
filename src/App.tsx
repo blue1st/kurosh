@@ -5,7 +5,12 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
+import { openUrl } from "@tauri-apps/plugin-opener";
 import {
+  ArrowUpCircle,
+  Check,
+  Copy,
+  ExternalLink,
   FileText,
   Loader2,
   MessageSquare,
@@ -33,7 +38,11 @@ import type {
   SessionRunStatus,
   SessionSummary,
   TargetRecord,
+  UpdateCheckResult,
 } from "./types";
+
+const HOMEBREW_UPGRADE_CMD = "brew upgrade --cask kurosh";
+const UPDATE_POLL_INTERVAL_MS = 60 * 60 * 1000; // Re-evaluate 24h cooldown hourly while app stays open
 
 type ActiveTab = "session" | "config" | "logs";
 
@@ -66,6 +75,9 @@ export function App() {
     result: ConnectionTestResult;
   } | null>(null);
   const [bootError, setBootError] = useState<string | null>(null);
+  const [updateInfo, setUpdateInfo] = useState<UpdateCheckResult | null>(null);
+  const [updateBannerClosed, setUpdateBannerClosed] = useState(false);
+  const [copiedUpgradeCmd, setCopiedUpgradeCmd] = useState(false);
 
   const sessionsByTarget = useMemo(() => {
     const grouped: Record<string, SessionSummary[]> = {};
@@ -155,6 +167,18 @@ export function App() {
     [selectedTargetId, selectedSessionId, ensureRuntimeLoaded]
   );
 
+  const runUpdateCheck = useCallback(async (force = false) => {
+    try {
+      const res = await api.checkForUpdates(force);
+      setUpdateInfo(res);
+      if (force && res.update_available) {
+        setUpdateBannerClosed(false);
+      }
+    } catch {
+      // Background auto-check failures (e.g. offline) stay silent.
+    }
+  }, []);
+
   useEffect(() => {
     Promise.all([api.getAppInfo(), api.getConfig()])
       .then(([info, cfg]) => {
@@ -164,8 +188,55 @@ export function App() {
       .catch((e) => setBootError(String(e)));
 
     void loadWorkspaceData();
+    void runUpdateCheck(false);
+
+    const timer = window.setInterval(() => {
+      void runUpdateCheck(false);
+    }, UPDATE_POLL_INTERVAL_MS);
+
+    const handleVisibility = () => {
+      if (document.visibilityState === "visible") {
+        void runUpdateCheck(false);
+      }
+    };
+    document.addEventListener("visibilitychange", handleVisibility);
+
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", handleVisibility);
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  const handleOpenReleaseUrl = async (url: string) => {
+    try {
+      await openUrl(url);
+    } catch {
+      window.open(url, "_blank", "noopener,noreferrer");
+    }
+  };
+
+  const handleCopyUpgradeCmd = async () => {
+    try {
+      await navigator.clipboard.writeText(HOMEBREW_UPGRADE_CMD);
+      setCopiedUpgradeCmd(true);
+      window.setTimeout(() => setCopiedUpgradeCmd(false), 2000);
+    } catch {
+      // Ignore clipboard permission errors
+    }
+  };
+
+  const handleDismissUpdate = async () => {
+    const version = updateInfo?.latest_version;
+    setUpdateBannerClosed(true);
+    if (!version) return;
+    try {
+      await api.dismissUpdateVersion(version);
+      setUpdateInfo((prev) => (prev ? { ...prev, dismissed: true } : prev));
+    } catch {
+      // Non-fatal
+    }
+  };
 
   const selectedTarget =
     targets.find((t) => t.id === selectedTargetId) ?? null;
@@ -269,6 +340,13 @@ export function App() {
   const handleSaveConfig = async (updated: KuroshConfig) => {
     const saved = await api.updateConfig(updated);
     setConfig(saved);
+    if (saved.updates?.auto_check === false) {
+      setUpdateInfo((prev) =>
+        prev ? { ...prev, update_available: false } : prev
+      );
+    } else if (saved.updates?.auto_check) {
+      void runUpdateCheck(false);
+    }
   };
 
   return (
@@ -294,6 +372,62 @@ export function App() {
       />
 
       <main className="main-area">
+        {updateInfo &&
+          updateInfo.update_available &&
+          !updateInfo.dismissed &&
+          !updateBannerClosed && (
+            <div
+              className="conn-banner update-banner"
+              role="status"
+              aria-live="polite"
+            >
+              <div className="update-banner-text">
+                <ArrowUpCircle size={15} />
+                <span>
+                  新しいバージョン{" "}
+                  <strong className="mono">
+                    {updateInfo.latest_tag || `v${updateInfo.latest_version}`}
+                  </strong>{" "}
+                  が利用可能です（現在:{" "}
+                  <span className="mono">v{updateInfo.current_version}</span>）
+                </span>
+              </div>
+              <div className="update-banner-actions">
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  onClick={() => void handleOpenReleaseUrl(updateInfo.release_url)}
+                >
+                  <ExternalLink size={12} />
+                  リリースページを開く
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  onClick={() => void handleCopyUpgradeCmd()}
+                  title={HOMEBREW_UPGRADE_CMD}
+                >
+                  {copiedUpgradeCmd ? <Check size={12} /> : <Copy size={12} />}
+                  {copiedUpgradeCmd ? "コピー済み" : "brew upgrade"}
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  onClick={() => void handleDismissUpdate()}
+                >
+                  この版を非表示
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  onClick={() => setUpdateBannerClosed(true)}
+                >
+                  閉じる
+                </button>
+              </div>
+            </div>
+          )}
+
         {bootError && (
           <div className="conn-banner fail" role="alert">
             <span>{bootError}</span>
@@ -572,6 +706,13 @@ export function App() {
           open={settingsOpen}
           config={config}
           appInfo={appInfo}
+          updateInfo={updateInfo}
+          onUpdateInfoChange={(next) => {
+            setUpdateInfo(next);
+            if (next.update_available && !next.dismissed) {
+              setUpdateBannerClosed(false);
+            }
+          }}
           onClose={() => setSettingsOpen(false)}
           onSave={handleSaveConfig}
         />

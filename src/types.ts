@@ -20,10 +20,30 @@ export type LlmProvider =
   | "custom";
 
 export interface AppInfo {
+  app_version?: string;
   kurosh_dir: string;
   config_path: string;
   has_env_openai_key: boolean;
   detected_env_keys?: string[];
+}
+
+export interface UpdateConfig {
+  auto_check: boolean;
+  check_interval_hours: number;
+}
+
+export interface UpdateCheckResult {
+  current_version: string;
+  latest_version: string | null;
+  latest_tag: string | null;
+  release_name: string | null;
+  release_notes: string | null;
+  release_url: string;
+  published_at: string | null;
+  update_available: boolean;
+  dismissed: boolean;
+  from_cache: boolean;
+  last_checked_at: string | null;
 }
 
 export interface LlmConfig {
@@ -65,6 +85,7 @@ export interface KuroshConfig {
   safety: SafetyConfig;
   web: WebFetchConfig;
   privacy?: PrivacyConfig;
+  updates?: UpdateConfig;
 }
 
 export interface TargetAccess {

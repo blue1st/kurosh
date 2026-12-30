@@ -14,6 +14,29 @@ pub struct KuroshConfig {
     pub web: WebFetchConfig,
     #[serde(default)]
     pub privacy: PrivacyConfig,
+    #[serde(default)]
+    pub updates: UpdateConfig,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UpdateConfig {
+    #[serde(default = "default_true")]
+    pub auto_check: bool,
+    #[serde(default = "default_update_interval_hours")]
+    pub check_interval_hours: u64,
+}
+
+fn default_update_interval_hours() -> u64 {
+    24
+}
+
+impl Default for UpdateConfig {
+    fn default() -> Self {
+        Self {
+            auto_check: true,
+            check_interval_hours: default_update_interval_hours(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -358,6 +381,7 @@ impl Default for KuroshConfig {
             safety: SafetyConfig::default(),
             web: WebFetchConfig::default(),
             privacy: PrivacyConfig::default(),
+            updates: UpdateConfig::default(),
         }
     }
 }

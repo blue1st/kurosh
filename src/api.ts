@@ -23,11 +23,16 @@ import type {
   SessionSummary,
   SshExecutionResult,
   TargetRecord,
+  UpdateCheckResult,
   WebFetchResult,
 } from "./types";
 
 export const api = {
   getAppInfo: () => invoke<AppInfo>("get_app_info"),
+  checkForUpdates: (force = false) =>
+    invoke<UpdateCheckResult>("check_for_updates", { force }),
+  dismissUpdateVersion: (version: string) =>
+    invoke<void>("dismiss_update_version", { version }),
   getConfig: () => invoke<KuroshConfig>("get_config"),
   updateConfig: (newConfig: KuroshConfig) =>
     invoke<KuroshConfig>("update_config", { newConfig }),

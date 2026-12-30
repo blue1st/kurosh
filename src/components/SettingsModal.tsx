@@ -1,6 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { openUrl } from "@tauri-apps/plugin-opener";
 import {
+  ArrowUpCircle,
+  Check,
   CheckCircle2,
+  Copy,
+  ExternalLink,
   Eye,
   EyeOff,
   Loader2,
@@ -16,12 +21,15 @@ import type {
   KuroshConfig,
   LlmProvider,
   LlmTestResult,
+  UpdateCheckResult,
 } from "../types";
 
 interface SettingsModalProps {
   open: boolean;
   config: KuroshConfig;
   appInfo: AppInfo | null;
+  updateInfo?: UpdateCheckResult | null;
+  onUpdateInfoChange?: (info: UpdateCheckResult) => void;
   onClose: () => void;
   onSave: (updated: KuroshConfig) => Promise<void>;
 }
@@ -141,6 +149,8 @@ export function SettingsModal({
   open,
   config,
   appInfo,
+  updateInfo,
+  onUpdateInfoChange,
   onClose,
   onSave,
 }: SettingsModalProps) {
@@ -152,6 +162,15 @@ export function SettingsModal({
   const [showKey, setShowKey] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [updateCheckError, setUpdateCheckError] = useState<string | null>(null);
+  const [localUpdateInfo, setLocalUpdateInfo] =
+    useState<UpdateCheckResult | null>(updateInfo ?? null);
+  const [copiedBrew, setCopiedBrew] = useState(false);
+
+  useEffect(() => {
+    setLocalUpdateInfo(updateInfo ?? null);
+  }, [updateInfo]);
 
   const [fetchedModels, setFetchedModels] = useState<string[]>([]);
   const [modelFilter, setModelFilter] = useState("");
@@ -297,6 +316,38 @@ export function SettingsModal({
     }
   };
 
+  const handleCheckUpdateNow = async () => {
+    setCheckingUpdate(true);
+    setUpdateCheckError(null);
+    try {
+      const res = await api.checkForUpdates(true);
+      setLocalUpdateInfo(res);
+      onUpdateInfoChange?.(res);
+    } catch (err) {
+      setUpdateCheckError(String(err));
+    } finally {
+      setCheckingUpdate(false);
+    }
+  };
+
+  const handleOpenRelease = async (url: string) => {
+    try {
+      await openUrl(url);
+    } catch {
+      window.open(url, "_blank", "noopener,noreferrer");
+    }
+  };
+
+  const handleCopyBrewUpgrade = async () => {
+    try {
+      await navigator.clipboard.writeText("brew upgrade --cask kurosh");
+      setCopiedBrew(true);
+      window.setTimeout(() => setCopiedBrew(false), 2000);
+    } catch {
+      // Ignore clipboard errors
+    }
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setSaving(true);
@@ -335,6 +386,7 @@ export function SettingsModal({
           <h1 id="settings-dialog-title">Kurosh 設定</h1>
           {appInfo && (
             <div className="mono" style={{ fontSize: "11px", color: "var(--text-muted)" }}>
+              {appInfo.app_version ? `v${appInfo.app_version} · ` : ""}
               {appInfo.config_path}
             </div>
           )}
@@ -854,6 +906,138 @@ export function SettingsModal({
                 onChange={(e) => setWhitelistText(e.target.value)}
                 spellCheck={false}
               />
+            </div>
+          </section>
+
+          <section className="form-section">
+            <h2>アップデート確認</h2>
+            <label className="checkbox-row">
+              <input
+                type="checkbox"
+                checked={draft.updates?.auto_check ?? true}
+                onChange={(e) =>
+                  setDraft({
+                    ...draft,
+                    updates: {
+                      check_interval_hours:
+                        draft.updates?.check_interval_hours ?? 24,
+                      auto_check: e.target.checked,
+                    },
+                  })
+                }
+              />
+              <span>
+                GitHub Releases を 1 日 1 回自動確認して新しいバージョンを通知する
+              </span>
+            </label>
+
+            <div className="update-status-card">
+              <div className="update-status-meta">
+                <div>
+                  <span style={{ color: "var(--text-muted)" }}>現在のバージョン: </span>
+                  <strong className="mono">
+                    v{localUpdateInfo?.current_version ?? appInfo?.app_version ?? "-"}
+                  </strong>
+                  {localUpdateInfo?.last_checked_at && (
+                    <span
+                      className="mono"
+                      style={{
+                        marginLeft: "10px",
+                        fontSize: "11px",
+                        color: "var(--text-muted)",
+                      }}
+                    >
+                      最終確認:{" "}
+                      {new Date(localUpdateInfo.last_checked_at).toLocaleString("ja-JP", {
+                        month: "2-digit",
+                        day: "2-digit",
+                        hour: "2-digit",
+                        minute: "2-digit",
+                      })}
+                    </span>
+                  )}
+                </div>
+
+                {updateCheckError ? (
+                  <div style={{ color: "var(--danger)", fontSize: "12px", marginTop: "4px" }}>
+                    {updateCheckError}
+                  </div>
+                ) : localUpdateInfo?.update_available ? (
+                  <div
+                    style={{
+                      color: "var(--accent)",
+                      fontSize: "12.5px",
+                      marginTop: "4px",
+                      display: "flex",
+                      alignItems: "center",
+                      gap: "6px",
+                    }}
+                  >
+                    <ArrowUpCircle size={14} />
+                    <span>
+                      新しいバージョン{" "}
+                      <strong className="mono">
+                        {localUpdateInfo.latest_tag ||
+                          `v${localUpdateInfo.latest_version}`}
+                      </strong>{" "}
+                      が公開されています
+                    </span>
+                  </div>
+                ) : localUpdateInfo?.last_checked_at ? (
+                  <div
+                    style={{
+                      color: "var(--safe)",
+                      fontSize: "12px",
+                      marginTop: "4px",
+                      display: "flex",
+                      alignItems: "center",
+                      gap: "6px",
+                    }}
+                  >
+                    <CheckCircle2 size={13} />
+                    <span>最新バージョンを利用中です</span>
+                  </div>
+                ) : null}
+              </div>
+
+              <div className="update-status-actions">
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  onClick={() => void handleCheckUpdateNow()}
+                  disabled={checkingUpdate}
+                >
+                  {checkingUpdate ? (
+                    <Loader2 size={12} className="spin" />
+                  ) : (
+                    <RefreshCw size={12} />
+                  )}
+                  {checkingUpdate ? "確認中..." : "今すぐ確認"}
+                </button>
+                {localUpdateInfo?.update_available && (
+                  <>
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-sm"
+                      onClick={() =>
+                        void handleOpenRelease(localUpdateInfo.release_url)
+                      }
+                    >
+                      <ExternalLink size={12} />
+                      リリースページ
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm"
+                      onClick={() => void handleCopyBrewUpgrade()}
+                      title="brew upgrade --cask kurosh"
+                    >
+                      {copiedBrew ? <Check size={12} /> : <Copy size={12} />}
+                      {copiedBrew ? "コピー済み" : "brew upgrade"}
+                    </button>
+                  </>
+                )}
+              </div>
             </div>
           </section>
         </div>

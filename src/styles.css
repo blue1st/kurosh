@@ -684,6 +684,57 @@ pre,
   color: var(--danger);
 }
 
+.conn-banner.update-banner {
+  background: var(--accent-soft);
+  color: var(--text-primary);
+  border-bottom-color: var(--accent-border, var(--border-subtle));
+  flex-wrap: wrap;
+}
+
+.update-banner-text {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  color: var(--accent);
+}
+
+.update-banner-text span {
+  color: var(--text-primary);
+}
+
+.update-banner-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.update-status-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  font-size: 12.5px;
+}
+
+.update-status-meta {
+  min-width: 0;
+  flex: 1 1 220px;
+}
+
+.update-status-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
 /* Session timeline */
 .session-container {
   flex: 1;

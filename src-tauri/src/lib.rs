@@ -13,6 +13,7 @@ mod snapshot;
 mod ssh_config;
 mod ssh_exec;
 mod targets;
+mod updater;
 mod web_fetch;
 
 use config::{KuroshConfig, LlmProvider};
@@ -28,10 +29,12 @@ use session::{SessionLogEntry, SessionSummary};
 use ssh_config::HostSummary;
 use ssh_exec::{ConnectionTestResult, SshExecutionResult};
 use targets::{SaveTargetInput, TargetRecord};
+use updater::UpdateCheckResult;
 use web_fetch::WebFetchResult;
 
 #[derive(Debug, Serialize)]
 struct AppInfo {
+    app_version: String,
     kurosh_dir: String,
     config_path: String,
     has_env_openai_key: bool,
@@ -45,11 +48,22 @@ fn get_app_info() -> Result<AppInfo, String> {
     let detected_env_keys = config::detected_env_api_keys();
     let has_env_openai_key = detected_env_keys.iter().any(|k| k == "OPENAI_API_KEY");
     Ok(AppInfo {
+        app_version: updater::CURRENT_VERSION.to_string(),
         kurosh_dir: dir.to_string_lossy().to_string(),
         config_path: cfg_path.to_string_lossy().to_string(),
         has_env_openai_key,
         detected_env_keys,
     })
+}
+
+#[tauri::command]
+async fn check_for_updates(force: Option<bool>) -> Result<UpdateCheckResult, String> {
+    updater::check_for_updates(force.unwrap_or(false)).await
+}
+
+#[tauri::command]
+fn dismiss_update_version(version: String) -> Result<(), String> {
+    updater::dismiss_version(&version)
 }
 
 #[tauri::command]
@@ -552,6 +566,8 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .invoke_handler(tauri::generate_handler![
             get_app_info,
+            check_for_updates,
+            dismiss_update_version,
             get_config,
             update_config,
             fetch_llm_models,
