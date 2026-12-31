@@ -10,6 +10,10 @@
   ターゲット固有の運用ナレッジと二重安全ガードで安全に調査・メンテナンスを行えるデスクトップアプリ（Tauri v2 + Rust + React/TypeScript）。
 </p>
 
+<p align="center">
+  <img src="docs/screenshots/01-main-approval.png" alt="Kurosh メイン画面 — マルチターゲット管理・自動調査・Write 承認ゲート・計画進捗サイドバー" width="960" />
+</p>
+
 ---
 
 ## 主な特徴
@@ -37,6 +41,11 @@
 - **Blast Radius & Preflight/Postflight Diff**: Write コマンド実行前後に自動でスナップショットを取得し、状態変化や回帰（Regression）を実測 Diff として表示します。
 - **内蔵ターミナル & Terminal.app ハンドオフ**: セッション内から手動コマンドを直接実行したり、対話 TTY が必要なコマンドを macOS `Terminal.app` へワンクリックで引き渡せます。
 
+<p align="center">
+  <img src="docs/screenshots/02-postflight-diff-terminal.png" alt="Preflight / Postflight 実測 Diff と内蔵ターミナル" width="920" /><br />
+  <sub>Write コマンド承認実行後の PRE / POST 実測 Diff 検証と、AI 文脈共有に対応した内蔵ターミナル</sub>
+</p>
+
 ### 3. 運用ナレッジの継続的蓄積（Target Lore / Playbooks / Reports）
 
 - **Target Lore (`~/.kurosh/targets/<id>.md`)**: YAML Frontmatter + Markdown でターゲット定義・注意点・ログパス・手順を 1 ファイルに集約。
@@ -45,6 +54,21 @@
 - **作業報告書エクスポート**: セッションログからノイズを省いた Markdown 作業報告書（標準 / 障害調査 / 簡潔版）を生成・保存できます。
 - **プライバシー保護 & ログ圧縮**: LLM 送信前に API キー・Bearer トークン・DB パスワード・秘密鍵を自動マスク（`[REDACTED]`）し、重複ログの集約とスタックトレース折りたたみを行います。
 - **Web リファレンス取得**: Runbook 内のドキュメント URL を取得して参照可能（プライベート IP・クラウドメタデータ IP への SSRF は常時ブロック）。
+
+<p align="center">
+  <img src="docs/screenshots/03-target-lore-config.png" alt="ターゲット設定と Target Lore（運用ナレッジ）" width="920" /><br />
+  <sub>共有ワークスペース上の Target Lore (Markdown) と、Git 非共有の個人オーバーライド・参照資料設定</sub>
+</p>
+
+<p align="center">
+  <img src="docs/screenshots/04-living-runbook-diff.png" alt="Living Runbook 更新提案モーダル（行単位 Diff）" width="920" /><br />
+  <sub>セッションの調査結果から恒久的な運用知見を抽出し、行単位 Diff でレビューして Target Markdown へ反映</sub>
+</p>
+
+<p align="center">
+  <img src="docs/screenshots/05-report-export.png" alt="作業報告書エクスポートモーダル" width="920" /><br />
+  <sub>監査ログからノイズを除いた Markdown 作業報告書（標準 / 障害調査 / 簡潔版）を生成・エクスポート</sub>
+</p>
 
 ### 4. メジャーな LLM プロバイダに標準対応
 
@@ -61,6 +85,11 @@
 | **Ollama (Local)** | OpenAI 互換 API (`localhost:11434/v1`) | 不要 |
 | **LM Studio (Local)** | OpenAI 互換 API (`localhost:1234/v1`) | 不要 |
 | **Custom** | 任意の OpenAI 互換エンドポイント | `OPENAI_API_KEY` |
+
+<p align="center">
+  <img src="docs/screenshots/06-settings-workspace.png" alt="設定モーダル — LLM プロバイダ切替とチーム共有ワークスペース" width="920" /><br />
+  <sub>LLM プロバイダ切替・疎通チェックおよび Git 管理のチーム共有ワークスペース設定</sub>
+</p>
 
 ---
 
