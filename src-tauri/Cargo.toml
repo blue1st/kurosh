@@ -1,6 +1,6 @@
 [package]
 name = "kurosh"
-version = "0.2.2"
+version = "0.2.3"
 description = "Kurosh - Local-first, safety-guarded infrastructure maintenance workspace for SSH, Kubernetes, GCP, AWS, and Cloudflare"
 authors = ["blue1st"]
 license = "MIT"
