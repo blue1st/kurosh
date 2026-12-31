@@ -438,6 +438,13 @@ export function App() {
         selectedTargetId={selectedTargetId}
         selectedSessionId={selectedSessionId}
         config={config}
+        appVersion={appInfo?.app_version ?? updateInfo?.current_version ?? null}
+        updateAvailableVersion={
+          updateInfo?.update_available
+            ? updateInfo.latest_tag ||
+              (updateInfo.latest_version ? `v${updateInfo.latest_version}` : null)
+            : null
+        }
         workspaceStatus={workspaceStatus}
         loading={loadingData}
         onSelectTarget={handleSelectTarget}

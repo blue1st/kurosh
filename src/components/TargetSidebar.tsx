@@ -37,6 +37,8 @@ interface TargetSidebarProps {
   selectedTargetId: string | null;
   selectedSessionId: string | null;
   config: KuroshConfig | null;
+  appVersion?: string | null;
+  updateAvailableVersion?: string | null;
   workspaceStatus?: WorkspaceStatus | null;
   loading: boolean;
   onSelectTarget: (targetId: string) => void;
@@ -70,6 +72,8 @@ export function TargetSidebar({
   selectedTargetId,
   selectedSessionId,
   config,
+  appVersion,
+  updateAvailableVersion,
   workspaceStatus,
   loading,
   onSelectTarget,
@@ -152,7 +156,26 @@ export function TargetSidebar({
           <div className="brand-mark" aria-hidden="true">
             <Terminal size={15} />
           </div>
-          <span className="brand-name">Kurosh</span>
+          <div className="brand-text">
+            <span className="brand-name">Kurosh</span>
+            {appVersion && (
+              <button
+                type="button"
+                className={`brand-sub brand-version mono${updateAvailableVersion ? " has-update" : ""}`}
+                onClick={onOpenSettings}
+                title={
+                  updateAvailableVersion
+                    ? `現在のバージョン: v${appVersion}（最新 ${updateAvailableVersion} が利用可能 — クリックして設定を開く）`
+                    : `現在のバージョン: v${appVersion}（クリックして設定・アップデート確認を開く）`
+                }
+              >
+                v{appVersion}
+                {updateAvailableVersion && (
+                  <span className="brand-version-dot" aria-hidden="true" />
+                )}
+              </button>
+            )}
+          </div>
         </div>
         <div className="sidebar-actions">
           <button
